@@ -1,58 +1,40 @@
 import torch
 import math
 
-class BaseModule(torch.nn.Module):
+from models import SeparateNets
+
+
+def learning_rate(lr, step):
     """
-    Neural Network Class approximation Zn = Vn(Xn)
-    
-    Input Shape:  (B, d)
-    Output Shape: (B, d)
+    lr is either a constant, or a list of (last_step, value),
+    e.g. [(100, 1e-2), (200, 1e-3)] is 1e-2 for steps 1..100, then 1e-3.
     """
-    def __init__(self, d: int, h: int = None):
-        super().__init__()
-        self.d = d
-        self.h = d + 10 if h is None else h
-
-        self.layers = torch.nn.Sequential(
-            # Input layer
-            torch.nn.BatchNorm1d(self.d),
-            # Hidden Layer 1: d->h
-            torch.nn.Linear(self.d, self.h, bias=False),
-            torch.nn.BatchNorm1d(self.h),
-            torch.nn.ReLU(),
-            
-            # Hidden Layer 2: h->h
-            torch.nn.Linear(self.h, self.h, bias=False),
-            torch.nn.BatchNorm1d(self.h),
-            torch.nn.ReLU(),
-            
-            # Final Layer: h->d
-            torch.nn.Linear(self.h, self.d, bias=False),
-            torch.nn.BatchNorm1d(self.d),
-        )
-
-    @property
-    def device(self):
-        return next(self.parameters())[0].device
-
-    def forward(self, x):
-        return self.layers(x) / self.d
+    if isinstance(lr, (int, float)):
+        return lr
+    for last_step, value in lr:
+        if step <= last_step:
+            return value
+    return lr[-1][1]
 
 
 class DeepBSDE(torch.nn.Module):
     """
-    Solver for the PDE statisfied by:
+    Solver for the PDE satisfied by u, with u(T, x) = g(x) and:
 
-    du/dt(t,x) + 1/2 (laplacian_x u_x)(t,x) + f(u, (grad_x u)(t,x)) = 0
-    u(T, x) = g(x)
+    du/dt + 1/2 Trace(sigma sigma^T Hess_x u) + <mu, grad_x u> + f(t, x, u, sigma^T grad_x u) = 0
+
+    mu and sigma only appear through `step`, which simulates dX = mu dt + sigma dW.
+
+    Yn approximates u(tn, Xn) and Zn approximates (sigma^T grad_x u)(tn, Xn).
     """
 
-    def __init__(self, N: int, f, g, xi, T: int, d: int, vn_initialiser = BaseModule):
+    def __init__(self, N: int, f, g, step, xi, T: float, d: int, u_init=(0.0, 1.0), model=SeparateNets):
         super().__init__()  # register as a module
 
         self.d = d  # Dimension
-        self.f = f  # function from R x R^d to R
-        self.g = g  # function from R^d to R, such that u(T, x) = g(x)
+        self.f = f  # f(t, x, y, z) -> (B,), with t a float, x and z of shape (B, d), y of shape (B,)
+        self.g = g  # g(x) -> (B,), such that u(T, x) = g(x)
+        self.step = step  # step(x, dw, dt) -> (B, d), gives X_{n+1} from X_n (Upsilon in the paper)
 
         self.T = T  # Horizon
         self.N = N  # number of discretisation steps
@@ -60,72 +42,111 @@ class DeepBSDE(torch.nn.Module):
 
         self.register_buffer("xi", xi.detach().clone())  # make sure that the constant xi gets moved to device for training, and deep copy.
 
-        self.u = torch.nn.Parameter(torch.zeros(()))  # u_theta from the paper
-        self.z0 = torch.nn.Parameter(xi.new_zeros(d))
+        self.u = torch.nn.Parameter(xi.new_empty(()).uniform_(*u_init))  # u_theta from the paper, approximates u(0, xi)
 
-        self.vn = torch.nn.ModuleList(
-            vn_initialiser(d) for _ in range(N - 1)
-        )  # since xi is deterministic, learning a neural net for Z0 = V0(xi) is useless and we can set Z0 as a random tensor
+        # X0 = xi is the same point for every path, so Z0 = V0(xi) is a single vector of R^d:
+        # we learn that vector directly (starting from a random value) instead of a network V0.
+        self.z0 = torch.nn.Parameter(xi.new_empty(d).uniform_(-0.1, 0.1))
+
+        # Approximates Z1, ..., Z_{N-1}, see models.py
+        self.model = model(d, N - 1, self.sample_paths)
+
+        self.to(xi.dtype)
 
     @property
     def device(self):  # get the device used for our models
         return self.u.device  # get the device the model is on
 
-    def forward(self, W):  # takes a d-dimensional brownian motion
-        W = W.to(self.device)  # ensure that W is on the same device as our models.
-        B = W.shape[0]  # get batch dim
+    def forward(self, dW, X, return_path=False):  # takes brownian increments (B, N, d) and the paths X (B, N+1, d)
+        B = dW.shape[0]  # get batch dim
+
+        # Z does not depend on Y, so we can compute Z0, ..., Z_{N-1} first
+        s = torch.arange(1, self.N, device=X.device, dtype=X.dtype) / self.N  # tn / T, for n = 1, ..., N-1
+        z0 = self.z0.expand(B, -1)  # (B, d)
+        Z = torch.cat([z0[:, None], self.model(s, X[:, 1:-1], z0)], dim=1)  # (B, N, d)
 
         y = self.u.expand(B)  # cast as (B,) vector
+        Y = [y]
 
         for n in range(self.N):
-            x = self.xi + W[:, n]       # (B, d)
-            dW = W[:, n + 1] - W[:, n]  # (B, d)
+            fz = self.f(n * self.dt, X[:, n], y, Z[:, n])  # (B, )
+            y = y - fz * self.dt + (Z[:, n] * dW[:, n]).sum(dim=-1)
+            Y.append(y)
 
-            if n == 0:
-                z = self.z0.expand(B, -1)  # (B, d)
-            else:
-                z = self.vn[n - 1](x)      # (B, d)
+        return torch.stack(Y, dim=1) if return_path else y  # (B, N+1) or (B,)
 
-            fz = self.f(y, z) # (B, )
-
-            y = y - fz * self.dt + (z * dW).sum(dim=-1)
-
-        return y
-
-    def sample_brownian_motion(self, n_paths=None):
+    def sample_paths(self, n_paths):
 
         dW = torch.randn(n_paths, self.N, self.d, device=self.device, dtype=self.xi.dtype) * math.sqrt(self.dt)
         # Shape: (B, N, d)
 
-        W0 = torch.zeros(n_paths, 1, self.d, device=self.device)
-        # Shape: (B, 1, d)
+        X = [self.xi.expand(n_paths, -1)]  # X0 = xi
+        for n in range(self.N):
+            X.append(self.step(X[-1], dW[:, n], self.dt))
 
-        W = torch.cat([W0, torch.cumsum(dW, dim=1)], dim=1) # adding
-        # Shape: (B, N+1, d)
-        return W
+        return dW, torch.stack(X, dim=1)  # Shapes: (B, N, d), (B, N+1, d)
 
-    def fit(self, lr=1e-3, batch_size=128, steps=1_000, log_every: int=100):
+    def loss(self, dW, X):
+        return torch.nn.functional.mse_loss(self(dW, X), self.g(X[:, -1]))
+
+    @torch.no_grad()
+    def validation_loss(self, dW, X):
+        self.eval()  # use the moving averages in the batch norms, as in the paper
+        loss = self.loss(dW, X).item()
+        self.train()
+        return loss
+
+    @torch.no_grad()
+    def path_error(self, u_exact, n_paths=1024):
+        """Relative L2 error between Yn and u(tn, Xn), over all the time steps of new paths."""
+        self.eval()
+        dW, X = self.sample_paths(n_paths)
+        Y = self(dW, X, return_path=True)
+        U = torch.stack([u_exact(n * self.dt, X[:, n]) for n in range(self.N + 1)], dim=1)
+        self.train()
+        return (((Y - U)**2).mean() / (U**2).mean()).sqrt().item()
+
+    def fit(self, lr=1e-3, batch_size=64, steps=1_000, log_every: int=100, valid_size: int=256, log=None):
+        """
+        Returns the values of u(0, xi) after each step, and the validation losses as a list of (step, loss).
+
+        log(step, metrics), if given, is called after each step with a dictionary of metrics.
+        """
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self = self.to(device)
 
         self.train()
-        opt = torch.optim.AdamW(self.parameters(), lr)
+        # the network can have a smaller learning rate than u and z0 (see lr_scale in models.py)
+        opt = torch.optim.Adam([
+            {"params": [self.u, self.z0], "lr_scale": 1.0},
+            {"params": self.model.parameters(), "lr_scale": self.model.lr_scale},
+        ], eps=1e-8)
         U = []
 
+        valid_paths = self.sample_paths(valid_size)  # fixed during the whole training
+        losses = [(0, self.validation_loss(*valid_paths))]
+        print(f"Step 0/{steps}: loss={losses[-1][1]:.4e}, u={self.u.item():.5f}")
+
         for i in range(1, steps+1):
-            W = self.sample_brownian_motion(n_paths=batch_size) # shape: (B, N+1, d)
+            for group in opt.param_groups:
+                group["lr"] = learning_rate(lr, i) * group["lr_scale"]
+
+            dW, X = self.sample_paths(batch_size)
 
             opt.zero_grad()  # set the gradients back to 0
-
-            Yn = self(W)
-            loss = torch.nn.functional.mse_loss(Yn, self.g(self.xi + W[:, -1]))
-
+            loss = self.loss(dW, X)
             loss.backward()  # compute the gradients from the loss
             opt.step()  # let the optimizer do the gradient update step
 
             U.append(self.u.item())  # look at the value of u(0, xi)
+            metrics = {"u": U[-1], "train_loss": loss.item(), "lr": learning_rate(lr, i)}
 
             if i % log_every == 0:
-                print(f"Step {i}/{steps}: {loss.item():.5f}, u={U[-1]:.5f}")
+                losses.append((i, self.validation_loss(*valid_paths)))
+                print(f"Step {i}/{steps}: loss={losses[-1][1]:.4e}, u={U[-1]:.5f}", flush=True)
+                metrics["validation_loss"] = losses[-1][1]
 
-        return U
+            if log is not None:
+                log(i, metrics)
+
+        return U, losses

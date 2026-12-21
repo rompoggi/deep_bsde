@@ -6,17 +6,73 @@ PyTorch implementation of [Deep learning-based numerical methods for high-dimens
 
 ## Usage
 
-Install [uv](https://docs.astral.sh/uv/) and run the Allen–Cahn experiment.
+Install [uv](https://docs.astral.sh/uv/) and run an experiment of the paper:
 
 ```bash
-uv run main.py
+uv run main.py allen_cahn
 ```
 
-Custom parameters and available options:
+| Experiment | Section | d | T | N | Steps | Learning rate |
+| --- | --- | --- | --- | --- | --- | --- |
+| `allen_cahn` (default) | 4.2 | 100 | 0.3 | 20 | 4000 | 5e-4 |
+| `hjb` | 4.3 | 100 | 1 | 20 | 2000 | 1e-2 |
+| `pricing` | 4.4 | 100 | 0.5 | 20 | 4000 | 5e-3 |
+| `burgers_d20` | 4.5 | 20 | 1 | 80 | 60000 | 1e-2, 1e-3, 1e-4 |
+| `burgers_d50` | 4.5 | 50 | 0.2 | 30 | 30000 | 1e-2, 1e-3, 1e-4 |
+| `quadratic_gradient` | 4.6 | 100 | 1 | 30 | 4000 | 5e-3 |
+| `reaction_diffusion` | 4.7 | 100 | 1 | 30 | 24000 | 1e-2 |
+
+Each experiment is a file of `experiments/`, containing the equation and all its parameters. To change an experiment, edit its file. To add one, copy a file: its name becomes available in `main.py`.
+
+### Models
+
+Each model approximates the gradient $Z_n = \sigma^\top \nabla_x u(t_n, X_n)$. They are defined in `models.py`, and chosen with `--model`:
 
 ```bash
-uv run main.py --steps 4000 --batch-size 64 --lr 5e-4 --seed 0
+uv run main.py hjb --model time_fourier
+```
+
+| Model | Description |
+| --- | --- |
+| `separate` (default) | Model of the paper: N - 1 networks, one per time step |
+| `time_scalar` | One larger network for all the time steps, with t/T as an input |
+| `time_fourier` | Same, with cos(kπt/T) and sin(kπt/T) for k = 1, ..., 8 instead of t/T |
+| `recurrent` | Same as `time_fourier`, and also takes the previous gradient as an input, to predict the change of gradient |
+
+The last three use layer norm and a fixed rescaling of X instead of batch norm. Their network is trained with a learning rate 10 times smaller than the one of u(0, ξ): with the same one, they compensate a wrong u(0, ξ) with a wrong gradient, and the training gets stuck.
+
+To compare the models on all the runs saved in `results/` (table and `results/comparison.png`):
+
+```bash
+uv run compare.py
+```
+
+### Other parameters
+
+Some parameters can also be changed from the command line:
+
+```bash
+uv run main.py hjb --steps 1000 --batch-size 128 --lr 5e-3 --seed 1
 uv run main.py --help
 ```
 
-Figures are saved in `results/`. Use `--show` to display them.
+Each run saves its figure and its values in `results/`. Use `--show` to display the figure.
+
+### Weights & Biases
+
+Runs can be logged to [Weights & Biases](https://wandb.ai) (free account needed):
+
+```bash
+uv run wandb login  # only once
+uv run main.py hjb --wandb
+```
+
+Runs go to the `deep-bsde` project, grouped by experiment. Logged values: u(0, ξ), relative error, training loss and learning rate at each step, validation loss every 100 steps, and the parameters and figure of the run.
+
+To average several seeds as in the paper:
+
+```bash
+for seed in 1 2 3 4 5; do uv run main.py hjb --wandb --seed $seed; done
+```
+
+Without an internet connection, or without an account yet, add `WANDB_MODE=offline` before the command, and upload the runs later with `uv run wandb sync wandb/offline-run-*`.
