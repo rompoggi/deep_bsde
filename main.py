@@ -18,7 +18,7 @@ if __name__ == "__main__":
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--show", action="store_true", default=True)
 
     args = parser.parse_args()
 
@@ -64,7 +64,7 @@ if __name__ == "__main__":
     axes[0].axhline(u_ref, label="Reference", color="red", linestyle="--", alpha=0.8)
 
     axes[0].set_xlabel("Training step")
-    axes[0].set_ylabel("$u_theta(0,xi)")
+    axes[0].set_ylabel(r"$u_\theta(0,\xi)$")
     axes[0].set_title("Estimated solution")
     axes[0].legend()
     axes[0].grid(alpha=0.3)
