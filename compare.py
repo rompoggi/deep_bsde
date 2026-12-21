@@ -18,14 +18,28 @@ from models import MODELS
 COLORS = dict(zip(MODELS, ["#257de0", "#f47230", "#00b894", "#f2a600"]))
 
 
-def load_runs(folder):
+def expected_config(name, model):
+    """Parameters of a run launched without changing the experiment file and the model."""
+    exp = importlib.import_module(f"experiments.{name}")
+    config = {key: getattr(exp, key) for key in ["d", "T", "N", "u_init", "steps", "batch_size", "lr"]}
+    if model == "separate":
+        config.update(hidden=exp.d + 10, lr_scale=1.0)
+    else:
+        config.update(hidden=MODELS[model].keywords["h"], lr_scale=MODELS[model].keywords["lr_scale"])
+    return json.loads(json.dumps(config))  # tuples become lists, as in the saved files
+
+
+def load_runs(folder, dtype):
     """Returns runs[experiment][model], a list with one run per seed."""
     runs = defaultdict(lambda: defaultdict(list))
     for path in sorted(folder.glob("*.json")):
         run = json.loads(path.read_text())
-        exp = importlib.import_module(f"experiments.{run['experiment']}")
-        default = json.loads(json.dumps([exp.steps, exp.batch_size, exp.lr]))
-        if [run["steps"], run["batch_size"], run["lr"]] == default and not run["model_args"] and not run["float32"]:
+        try:
+            expected = {**expected_config(run["experiment"], run["model"]), "dtype": dtype}
+        except (ModuleNotFoundError, KeyError):
+            print(f"Skipped {path.name}: unknown experiment or model")
+            continue
+        if all(run.get(key) == value for key, value in expected.items()):
             run["error"] = np.abs(np.array(run["u"]) / run["u_ref"] - 1)
             runs[run["experiment"]][run["model"]].append(run)
     return runs
@@ -33,7 +47,7 @@ def load_runs(folder):
 
 def steps_to_reach(error, threshold=0.01):
     """First step after which the error stays below the threshold."""
-    above = np.flatnonzero(error >= threshold)
+    above = np.flatnonzero(~(error < threshold))  # also true for nan
     if len(above) == 0:
         return 0
     return above[-1] + 2 if above[-1] + 1 < len(error) else np.nan
@@ -50,9 +64,10 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Compare the models on the runs of results/")
     parser.add_argument("--folder", type=Path, default=Path("results"))
+    parser.add_argument("--float32", action="store_true", help="use the runs launched with --float32")
     args = parser.parse_args()
 
-    runs = load_runs(args.folder)
+    runs = load_runs(args.folder, "float32" if args.float32 else "float64")
     if not runs:
         parser.exit(1, f"No complete run in {args.folder}/\n")
 

@@ -75,9 +75,9 @@ class DeepBSDE(torch.nn.Module):
 
         return torch.stack(Y, dim=1) if return_path else y  # (B, N+1) or (B,)
 
-    def sample_paths(self, n_paths):
+    def sample_paths(self, n_paths, generator=None):
 
-        dW = torch.randn(n_paths, self.N, self.d, device=self.device, dtype=self.xi.dtype) * math.sqrt(self.dt)
+        dW = torch.randn(n_paths, self.N, self.d, device=self.device, dtype=self.xi.dtype, generator=generator) * math.sqrt(self.dt)
         # Shape: (B, N, d)
 
         X = [self.xi.expand(n_paths, -1)]  # X0 = xi
@@ -100,7 +100,7 @@ class DeepBSDE(torch.nn.Module):
     def path_error(self, u_exact, n_paths=1024):
         """Relative L2 error between Yn and u(tn, Xn), over all the time steps of new paths."""
         self.eval()
-        dW, X = self.sample_paths(n_paths)
+        dW, X = self.sample_paths(n_paths, torch.Generator(self.device).manual_seed(1))
         Y = self(dW, X, return_path=True)
         U = torch.stack([u_exact(n * self.dt, X[:, n]) for n in range(self.N + 1)], dim=1)
         self.train()
@@ -123,7 +123,8 @@ class DeepBSDE(torch.nn.Module):
         ], eps=1e-8)
         U = []
 
-        valid_paths = self.sample_paths(valid_size)  # fixed during the whole training
+        # fixed during the whole training, and identical for all the models and seeds
+        valid_paths = self.sample_paths(valid_size, torch.Generator(device).manual_seed(0))
         losses = [(0, self.validation_loss(*valid_paths))]
         print(f"Step 0/{steps}: loss={losses[-1][1]:.4e}, u={self.u.item():.5f}")
 
@@ -141,7 +142,7 @@ class DeepBSDE(torch.nn.Module):
             U.append(self.u.item())  # look at the value of u(0, xi)
             metrics = {"u": U[-1], "train_loss": loss.item(), "lr": learning_rate(lr, i)}
 
-            if i % log_every == 0:
+            if i % log_every == 0 or i == steps:
                 losses.append((i, self.validation_loss(*valid_paths)))
                 print(f"Step {i}/{steps}: loss={losses[-1][1]:.4e}, u={U[-1]:.5f}", flush=True)
                 metrics["validation_loss"] = losses[-1][1]

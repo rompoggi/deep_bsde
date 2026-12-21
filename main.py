@@ -24,6 +24,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", choices=list(MODELS), default="separate", help="model of the gradient, see models.py")
 
     # by default, these are the values of the experiment file
+    parser.add_argument("--N", type=int, help="number of time steps")
     parser.add_argument("--steps", type=int)
     parser.add_argument("--batch-size", type=int)
     parser.add_argument("--lr", type=float)
@@ -42,9 +43,16 @@ if __name__ == "__main__":
 
     exp = importlib.import_module(f"experiments.{args.experiment}")
 
+    N = exp.N if args.N is None else args.N
     steps = exp.steps if args.steps is None else args.steps
     batch_size = exp.batch_size if args.batch_size is None else args.batch_size
     lr = exp.lr if args.lr is None else args.lr
+
+    if isinstance(lr, (int, float)):
+        lr_name = str(lr)
+    else:
+        lr = [(round(last_step * steps / exp.steps), value) for last_step, value in lr]  # keeps the decay when --steps is used
+        lr_name = "-".join(f"{value}@{last_step}" for last_step, value in lr)
 
     model_args = {name: value for name, value in [("lr_scale", args.lr_scale), ("h", args.hidden)] if value is not None}
     if model_args and args.model == "separate":
@@ -52,33 +60,40 @@ if __name__ == "__main__":
 
     torch.manual_seed(args.seed)
 
-    solver = DeepBSDE(exp.N, exp.f, exp.g, exp.step, exp.xi.float() if args.float32 else exp.xi, exp.T, exp.d, u_init=exp.u_init, model=partial(MODELS[args.model], **model_args))
+    solver = DeepBSDE(N, exp.f, exp.g, exp.step, exp.xi.float() if args.float32 else exp.xi, exp.T, exp.d, u_init=exp.u_init, model=partial(MODELS[args.model], **model_args))
     n_params = sum(p.numel() for p in solver.parameters())
 
-    lr_name = lr if isinstance(lr, float) else "-".join(str(value) for _, value in lr)
     options = "".join(f"_{name}{value}" for name, value in model_args.items()) + ("_float32" if args.float32 else "")
-    filename = f"{args.experiment}_{args.model}_N{exp.N}_steps{steps}_bs{batch_size}_lr{lr_name}{options}_seed{args.seed}"
+    filename = f"{args.experiment}_{args.model}_d{exp.d}_T{exp.T}_N{N}_steps{steps}_bs{batch_size}_lr{lr_name}{options}_seed{args.seed}"
+
+    # everything that defines the run, saved in W&B and in results/
+    config = {
+        "experiment": args.experiment, "model": args.model, "seed": args.seed,
+        "d": exp.d, "T": exp.T, "N": N, "u_init": exp.u_init, "u_ref": exp.u_ref,
+        "steps": steps, "batch_size": batch_size, "lr": lr,
+        "lr_scale": solver.model.lr_scale, "hidden": solver.model.h, "dtype": "float32" if args.float32 else "float64",
+        "n_params": n_params,
+    }
 
     run = wandb.init(
         project="deep-bsde",
         group=args.experiment,  # to compare the models on an experiment
-        name=f"{args.experiment}_{args.model}_lr{lr_name}_scale{solver.model.lr_scale}_h{solver.model.h}_steps{steps}_seed{args.seed}",
+        name=f"{args.experiment}_{args.model}_N{N}_lr{lr_name}_scale{solver.model.lr_scale}_h{solver.model.h}_steps{steps}_seed{args.seed}",
         job_type=args.tag,
         tags=[args.tag, args.experiment, args.model],
-        config={
-            "experiment": args.experiment, "model": args.model, "n_params": n_params, "d": exp.d, "T": exp.T, "N": exp.N, "u_init": exp.u_init, "u_ref": exp.u_ref,
-            "steps": steps, "batch_size": batch_size, "lr": lr, "seed": args.seed,
-            "lr_scale": solver.model.lr_scale, "hidden": solver.model.h, "dtype": "float32" if args.float32 else "float64",
-            "results_file": f"results/{filename}.json",
-        },
+        config={**config, "results_file": f"results/{filename}.json"},
         mode=None if args.wandb else "disabled",
     )
 
     def relative_error(u):
         return abs(u - exp.u_ref) / abs(exp.u_ref)
 
+    # the name of the experiment is a prefix, so that each experiment has its own section of charts in W&B
+    run.define_metric("*", step_metric="training_step")
+
     def log(step, metrics):
-        run.log({**metrics, "relative_error": relative_error(metrics["u"])}, step=step)
+        metrics = {**metrics, "relative_error": relative_error(metrics["u"])}
+        run.log({"training_step": step, **{f"{args.experiment}/{name}": value for name, value in metrics.items()}})
 
     start = time.time()
     U, losses = solver.fit(lr, batch_size=batch_size, steps=steps, log_every=100, log=log)
@@ -91,7 +106,7 @@ if __name__ == "__main__":
     path_error = solver.path_error(exp.u_exact) if hasattr(exp, "u_exact") else None
 
     fig, axes = plt.subplots(1, 3, figsize=(18, 4))
-    fig.suptitle(f"{args.experiment} | {args.model} | d={exp.d}, T={exp.T}, N={exp.N} | lr={lr_name}, batch size={batch_size}, steps={steps}, seed={args.seed}")
+    fig.suptitle(f"{args.experiment} | {args.model} | d={exp.d}, T={exp.T}, N={N} | lr={lr_name}, batch size={batch_size}, steps={steps}, seed={args.seed}")
 
     # Estimated solution
     axes[0].plot(range(1, steps + 1), U, label="Deep BSDE")
@@ -123,10 +138,7 @@ if __name__ == "__main__":
     fig.savefig(output_dir / f"{filename}.png", dpi=200, bbox_inches="tight")
 
     with open(output_dir / f"{filename}.json", "w") as file:  # read by compare.py
-        json.dump({
-            "experiment": args.experiment, "model": args.model, "seed": args.seed, "steps": steps, "batch_size": batch_size, "lr": lr,
-            "model_args": model_args, "float32": args.float32, "tag": args.tag, "wandb_id": run.id, "u_ref": exp.u_ref, "n_params": n_params, "duration": duration, "path_error": path_error, "u": U, "losses": losses,
-        }, file)
+        json.dump({**config, "tag": args.tag, "duration": duration, "path_error": path_error, "u": U, "losses": losses}, file)
 
     print(f"Estimated solution: {U[-1]:.6f}")
     print(f"Reference solution: {exp.u_ref:.6f}")
@@ -134,9 +146,9 @@ if __name__ == "__main__":
     if path_error is not None:
         print(f"Error along paths:  {path_error:.4%}")
 
-    run.log({"figure": wandb.Image(fig)}, step=steps)
+    run.log({"training_step": steps, f"{args.experiment}/figure": wandb.Image(fig)})
     if path_error is not None:
-        run.summary["path_error"] = path_error
+        run.summary[f"{args.experiment}/path_error"] = path_error
     run.finish()
 
     if args.show:

@@ -39,20 +39,25 @@ uv run main.py hjb --model time_fourier
 | `time_fourier` | Same, with cos(kπt/T) and sin(kπt/T) for k = 1, ..., 8 instead of t/T |
 | `recurrent` | Same as `time_fourier`, and also takes the previous gradient as an input, to predict the change of gradient |
 
-The last three use layer norm and a fixed rescaling of X instead of batch norm. Their network is trained with a learning rate 10 times smaller than the one of u(0, ξ): with the same one, they compensate a wrong u(0, ξ) with a wrong gradient, and the training gets stuck.
+The last three use layer norm and a fixed rescaling of X instead of batch norm. Their network is trained with a smaller learning rate than u(0, ξ) (`--lr-scale`, 0.03 or 0.1 by default): with the same one, they compensate a wrong u(0, ξ) with a wrong gradient, and the training gets stuck.
 
 To compare the models on all the runs saved in `results/` (table and `results/comparison.png`):
 
 ```bash
-uv run compare.py
+uv run compare.py            # runs in float64
+uv run compare.py --float32  # runs launched with --float32
 ```
+
+Only the runs with the parameters of the experiment files and the default settings of the models are compared.
 
 ### Other parameters
 
 Some parameters can also be changed from the command line:
 
 ```bash
-uv run main.py hjb --steps 1000 --batch-size 128 --lr 5e-3 --seed 1
+uv run main.py hjb --N 50 --steps 1000 --batch-size 128 --lr 5e-3 --seed 1
+uv run main.py hjb --model time_scalar --lr-scale 0.1 --hidden 512
+uv run main.py hjb --float32  # about twice as fast
 uv run main.py --help
 ```
 
@@ -67,7 +72,9 @@ uv run wandb login  # only once
 uv run main.py hjb --wandb
 ```
 
-Runs go to the `deep-bsde` project, grouped by experiment. Logged values: u(0, ξ), relative error, training loss and learning rate at each step, validation loss every 100 steps, and the parameters and figure of the run.
+Runs go to the `deep-bsde` project. Each experiment has its own section of charts (`hjb/u`, `hjb/relative_error`...), and its own group. The name and the config of a run give all its parameters, and the file of `results/` it produced. Use `--tag` to say what a run is for (`search`, `final`...), and filter on it in W&B.
+
+Logged values: u(0, ξ), relative error, training loss and learning rate at each step, validation loss every 100 steps, and the parameters and figure of the run.
 
 To average several seeds as in the paper:
 

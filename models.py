@@ -71,9 +71,11 @@ class SeparateNets(torch.nn.Module):
     def __init__(self, d: int, n_steps: int, sample_paths=None):
         super().__init__()
         self.nets = torch.nn.ModuleList(BaseModule(d) for _ in range(n_steps))
-        self.h = self.nets[0].h
+        self.h = d + 10
 
     def forward(self, s, X, z0):
+        if len(self.nets) == 0:  # N = 1
+            return X
         return torch.stack([net(X[:, n]) for n, net in enumerate(self.nets)], dim=1)
 
 
@@ -88,7 +90,7 @@ class SharedNet(torch.nn.Module):
     and a std computed once before the training, and the hidden layers use layer norm.
     """
 
-    def __init__(self, d: int, n_steps: int, sample_paths, time="fourier", recurrent=False, h: int = 256, n_freq: int = 8, lr_scale: float = 0.1):
+    def __init__(self, d: int, n_steps: int, sample_paths, time="fourier", recurrent=False, h: int = 256, n_freq: int = 8, lr_scale: float = 0.03):
         super().__init__()
         self.d = d
         self.time = time
@@ -99,7 +101,7 @@ class SharedNet(torch.nn.Module):
         _, X = sample_paths(1024)
         X = X[:, 1:-1].flatten(0, 1)
         self.register_buffer("x_mean", X.mean(dim=0))
-        self.register_buffer("x_std", X.std(dim=0))
+        self.register_buffer("x_std", X.std(dim=0).clamp_min(1e-6))  # in case a coordinate is constant
         self.register_buffer("freq", math.pi * torch.arange(1, n_freq + 1))
 
         n_in = d + (1 if time == "scalar" else 2 * n_freq) + (d if recurrent else 0)
@@ -118,6 +120,9 @@ class SharedNet(torch.nn.Module):
         return torch.cat([torch.cos(angles), torch.sin(angles)], dim=1)  # (N-1, 2 * n_freq)
 
     def forward(self, s, X, z0):
+        if X.shape[1] == 0:  # N = 1
+            return X
+
         x = (X - self.x_mean) / self.x_std
         t = self.encode_time(s).expand(X.shape[0], -1, -1)
         inputs = torch.cat([t, x], dim=2)
@@ -133,9 +138,10 @@ class SharedNet(torch.nn.Module):
         return torch.stack(Z, dim=1)
 
 
+# lr_scale: learning rate of the network, relative to the one of u(0, xi). Chosen with a grid search.
 MODELS = {
     "separate": SeparateNets,
-    "time_scalar": partial(SharedNet, time="scalar"),
-    "time_fourier": partial(SharedNet, time="fourier"),
-    "recurrent": partial(SharedNet, time="fourier", recurrent=True),
+    "time_scalar": partial(SharedNet, time="scalar", h=256, lr_scale=0.03),
+    "time_fourier": partial(SharedNet, time="fourier", h=256, lr_scale=0.03),
+    "recurrent": partial(SharedNet, time="fourier", recurrent=True, h=256, lr_scale=0.1),
 }
