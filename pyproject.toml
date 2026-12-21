@@ -1,0 +1,10 @@
+[project]
+name = "deep-bsde"
+version = "0.1.0"
+description = "Deep learning-based solver for high-dimensional PDEs and BSDEs"
+requires-python = ">=3.12"
+
+dependencies = [
+    "torch",
+    "matplotlib",
+]

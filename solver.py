@@ -58,11 +58,10 @@ class DeepBSDE(torch.nn.Module):
         self.N = N  # number of discretisation steps
         self.dt = T / N # since reused often
 
-
         self.register_buffer("xi", xi.detach().clone())  # make sure that the constant xi gets moved to device for training, and deep copy.
 
-        self.u = torch.nn.Parameter(torch.zeros())  # u_theta from the paper
-        self.z0 = torch.nn.Parameter(torch.zeros(d))
+        self.u = torch.nn.Parameter(torch.zeros(()))  # u_theta from the paper
+        self.z0 = torch.nn.Parameter(xi.new_zeros(d))
 
         self.vn = torch.nn.ModuleList(
             vn_initialiser(d) for _ in range(N - 1)
@@ -71,7 +70,6 @@ class DeepBSDE(torch.nn.Module):
     @property
     def device(self):  # get the device used for our models
         return self.u.device  # get the device the model is on
-
 
     def forward(self, W):  # takes a d-dimensional brownian motion
         W = W.to(self.device)  # ensure that W is on the same device as our models.
@@ -101,31 +99,30 @@ class DeepBSDE(torch.nn.Module):
 
         W0 = torch.zeros(n_paths, 1, self.d, device=self.device)
         # Shape: (B, 1, d)
-        
+
         W = torch.cat([W0, torch.cumsum(dW, dim=1)], dim=1) # adding
         # Shape: (B, N+1, d)
         return W
 
-
-    def train(self, lr=1e-3, batch_size=128, steps=1_000, log_every: int=100):
+    def fit(self, lr=1e-3, batch_size=128, steps=1_000, log_every: int=100):
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self = self.to(device)
 
         self.train()
-        opt = torch.optim.SGD(self.parameters(), lr)
+        opt = torch.optim.AdamW(self.parameters(), lr)
         U = []
 
         for i in range(1, steps+1):
             W = self.sample_brownian_motion(n_paths=batch_size) # shape: (B, N+1, d)
-            
+
             opt.zero_grad()  # set the gradients back to 0
-            
+
             Yn = self(W)
             loss = torch.nn.functional.mse_loss(Yn, self.g(self.xi + W[:, -1]))
 
             loss.backward()  # compute the gradients from the loss
             opt.step()  # let the optimizer do the gradient update step
-            
+
             U.append(self.u.item())  # look at the value of u(0, xi)
 
             if i % log_every == 0:

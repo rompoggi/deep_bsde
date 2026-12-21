@@ -1,0 +1,18 @@
+# Virtual environment
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Experiments
+results/
+*.pt
+*.pth
+
+# Editors
+.vscode/
+.idea/
+
+# macOS
+.DS_Store
