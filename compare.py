@@ -18,6 +18,10 @@ from models import MODELS
 COLORS = dict(zip(MODELS, ["#257de0", "#f47230", "#00b894", "#f2a600"]))
 
 
+# options added later, missing in the first saved files
+DEFAULT_OPTIONS = {"payoff": "none", "scale_output": False, "schedule": "constant"}
+
+
 def expected_config(name, model):
     """Parameters of a run launched without changing the experiment file and the model."""
     exp = importlib.import_module(f"experiments.{name}")
@@ -26,6 +30,7 @@ def expected_config(name, model):
         config.update(hidden=exp.d + 10, lr_scale=1.0)
     else:
         config.update(hidden=MODELS[model].keywords["h"], lr_scale=MODELS[model].keywords["lr_scale"])
+    config.update(DEFAULT_OPTIONS)
     return json.loads(json.dumps(config))  # tuples become lists, as in the saved files
 
 
@@ -33,7 +38,7 @@ def load_runs(folder, dtype):
     """Returns runs[experiment][model], a list with one run per seed."""
     runs = defaultdict(lambda: defaultdict(list))
     for path in sorted(folder.glob("*.json")):
-        run = json.loads(path.read_text())
+        run = {**DEFAULT_OPTIONS, **json.loads(path.read_text())}
         try:
             expected = {**expected_config(run["experiment"], run["model"]), "dtype": dtype}
         except (ModuleNotFoundError, KeyError):

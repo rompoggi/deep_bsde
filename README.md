@@ -50,6 +50,8 @@ uv run compare.py --float32  # runs launched with --float32
 
 Only the runs with the parameters of the experiment files and the default settings of the models are compared.
 
+The results are in [REPORT.md](REPORT.md).
+
 ### Other parameters
 
 Some parameters can also be changed from the command line:
@@ -57,6 +59,8 @@ Some parameters can also be changed from the command line:
 ```bash
 uv run main.py hjb --N 50 --steps 1000 --batch-size 128 --lr 5e-3 --seed 1
 uv run main.py hjb --model time_scalar --lr-scale 0.1 --hidden 512
+uv run main.py hjb --schedule cosine  # learning rate from 3 lr to 0.03 lr
+uv run main.py hjb --model time_scalar --schedule cosine --payoff skip  # starts from the gradient of g, best on HJB
 uv run main.py hjb --float32  # about twice as fast
 uv run main.py --help
 ```

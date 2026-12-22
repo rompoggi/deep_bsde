@@ -4,6 +4,11 @@ import math
 from models import SeparateNets
 
 
+def cosine_schedule(step, steps, start=3.0, end=0.03):
+    """Factor applied to the learning rate: starts at 3 to move u(0, xi) quickly, ends at 0.03 to reduce the noise."""
+    return end + (start - end) * (1 + math.cos(math.pi * step / steps)) / 2
+
+
 def learning_rate(lr, step):
     """
     lr is either a constant, or a list of (last_step, value),
@@ -49,7 +54,7 @@ class DeepBSDE(torch.nn.Module):
         self.z0 = torch.nn.Parameter(xi.new_empty(d).uniform_(-0.1, 0.1))
 
         # Approximates Z1, ..., Z_{N-1}, see models.py
-        self.model = model(d, N - 1, self.sample_paths)
+        self.model = model(d, N - 1, self.sample_paths, g, step)
 
         self.to(xi.dtype)
 
@@ -106,10 +111,11 @@ class DeepBSDE(torch.nn.Module):
         self.train()
         return (((Y - U)**2).mean() / (U**2).mean()).sqrt().item()
 
-    def fit(self, lr=1e-3, batch_size=64, steps=1_000, log_every: int=100, valid_size: int=256, log=None):
+    def fit(self, lr=1e-3, batch_size=64, steps=1_000, log_every: int=100, valid_size: int=256, schedule="constant", log=None):
         """
         Returns the values of u(0, xi) after each step, and the validation losses as a list of (step, loss).
 
+        schedule: "constant" uses lr as it is, "cosine" goes from 3 lr to 0.03 lr.
         log(step, metrics), if given, is called after each step with a dictionary of metrics.
         """
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -129,8 +135,9 @@ class DeepBSDE(torch.nn.Module):
         print(f"Step 0/{steps}: loss={losses[-1][1]:.4e}, u={self.u.item():.5f}")
 
         for i in range(1, steps+1):
+            step_lr = learning_rate(lr, i) if schedule == "constant" else learning_rate(lr, 1) * cosine_schedule(i, steps)
             for group in opt.param_groups:
-                group["lr"] = learning_rate(lr, i) * group["lr_scale"]
+                group["lr"] = step_lr * group["lr_scale"]
 
             dW, X = self.sample_paths(batch_size)
 
@@ -140,7 +147,7 @@ class DeepBSDE(torch.nn.Module):
             opt.step()  # let the optimizer do the gradient update step
 
             U.append(self.u.item())  # look at the value of u(0, xi)
-            metrics = {"u": U[-1], "train_loss": loss.item(), "lr": learning_rate(lr, i)}
+            metrics = {"u": U[-1], "train_loss": loss.item(), "lr": step_lr}
 
             if i % log_every == 0 or i == steps:
                 losses.append((i, self.validation_loss(*valid_paths)))
