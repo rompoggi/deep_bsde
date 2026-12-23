@@ -20,3 +20,5 @@ wandb/
 
 #papier
 *.pdf
+
+!paper/main.pdf
