@@ -1,0 +1,311 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{microtype}
+
+\usepackage{amsmath, amssymb, amsthm, mathtools}
+
+\usepackage{graphicx}
+\graphicspath{{../figures/}}
+\usepackage{booktabs}
+
+\usepackage[numbers, sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage[colorlinks=true, linkcolor=blue!60!black,
+citecolor=green!40!black, urlcolor=blue!60!black]{hyperref}
+\usepackage[capitalise, noabbrev]{cleveref}
+
+% Theorems, framed in a box
+\usepackage[most]{tcolorbox}
+\newtheorem{theorem}{Theorem}
+\tcolorboxenvironment{theorem}{
+  enhanced, breakable, colback=blue!3, colframe=blue!50!black,
+  boxrule=0.5pt, arc=2pt, left=6pt, right=6pt, top=4pt, bottom=4pt
+}
+
+\title{Calcul stochastique\texorpdfstring{\\[1ex]}{ -- }
+  Analysis of Deep learning-based numerical methods for
+  high-dimensional parabolic partial differential equations
+and backward stochastic differential equations (2b)}
+
+\author{
+  Romain Poggi
+  \and
+  Aymeric Sabri\'e
+  \and
+  Thomas Turkieh
+  \\[1ex]
+  \normalsize \'Ecole polytechnique
+}
+
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  The paper develops a neural network approach to solve semilinear parabolic
+  PDEs in high dimension. Its starting point is the curse of dimensionality:
+  grid-based methods, such as finite differences, need a number of grid points
+  that grows exponentially with the dimension, which makes them intractable
+  beyond a few dimensions. The method instead relies on the nonlinear
+  Feynman--Kac formula, which rewrites the PDE as a backward stochastic
+  differential equation (BSDE) along the paths of a diffusion $X_t$. The
+  solution of the BSDE is a pair $(Y_t, Z_t)$: $Y_t = u(t, X_t)$ is the value of
+  the solution, and $Z_t$, the volatility of $Y_t$, is its gradient,
+  $Z_t = \sigma^\top \nabla_x u(t, X_t)$. The BSDE is simulated forward in time,
+  with the gradient at each time step given by a neural network. The networks
+  are trained to minimise the expected squared difference between the final
+  value $Y_T$ and the terminal condition $g(X_T)$. The initial value $Y_0$,
+  learned together with the networks, then gives the solution $u(0, \xi)$.
+\end{abstract}
+
+\section{The paper}
+The ideas of the paper rely on the Feynman--Kac formula for
+nonlinear PDEs which states that:
+
+\begin{theorem}[Nonlinear Feynman--Kac
+  formula~\citep{pardoux1990adapted,pardoux1992backward}]
+  \label{thm:feynman-kac}
+  Let $T > 0$, let $W$ be a $d$-dimensional Brownian motion, and let
+  $\mu \colon [0, T] \times \mathbb{R}^d \to \mathbb{R}^d$ and
+  $\sigma \colon [0, T] \times \mathbb{R}^d \to \mathbb{R}^{d \times
+  d}$ be continuous and
+  Lipschitz in $x$, uniformly in $t$. For $\xi \in \mathbb{R}^d$, let
+  $X$ be the unique
+  strong solution of
+  \begin{equation}
+    \label{eq:forward}
+    X_t = \xi + \int_0^t \mu(s, X_s) \, \mathrm{d}s
+    + \int_0^t \sigma(s, X_s) \, \mathrm{d}W_s,
+    \qquad t \in [0, T].
+  \end{equation}
+  Let $f \colon [0, T] \times \mathbb{R}^d \times \mathbb{R} \times
+  \mathbb{R}^d \to \mathbb{R}$ and
+  $g \colon \mathbb{R}^d \to \mathbb{R}$ be continuous, and let
+  $u \in C^{1, 2}([0, T] \times \mathbb{R}^d)$ be a classical solution of the
+  semilinear parabolic PDE
+  \begin{equation}
+    \label{eq:pde}
+    \begin{aligned}
+      & \partial_t u + \frac{1}{2} \operatorname{Tr}\bigl(\sigma \sigma^\top
+      \operatorname{Hess}_x u\bigr) + \mu \cdot \nabla_x u
+      + f\bigl(t, x, u, \sigma^\top \nabla_x u\bigr) = 0
+      \quad \text{on } [0, T) \times \mathbb{R}^d, \\
+      & u(T, \cdot) = g.
+    \end{aligned}
+  \end{equation}
+  Then the processes
+  \begin{equation}
+    Y_t = u(t, X_t), \qquad Z_t = \sigma^\top(t, X_t) \, \nabla_x u(t, X_t)
+  \end{equation}
+  solve the backward stochastic differential equation
+  \begin{equation}
+    \label{eq:bsde}
+    Y_t = g(X_T) + \int_t^T f(s, X_s, Y_s, Z_s) \, \mathrm{d}s
+    - \int_t^T Z_s \cdot \mathrm{d}W_s,
+    \qquad t \in [0, T], \quad \text{almost surely.}
+  \end{equation}
+  If moreover $f$ is Lipschitz in $(y, z)$, uniformly in $(t, x)$, and
+  $f(\cdot, \cdot, 0, 0)$, $u$ and $\nabla_x u$ have polynomial growth in $x$,
+  uniformly in $t$, then $(Y, Z)$ is the unique
+  adapted solution of~\eqref{eq:bsde} such that
+  $\mathbb{E}\bigl[\sup_{t \le T} |Y_t|^2 + \int_0^T \|Z_t\|^2 \,
+  \mathrm{d}t\bigr] < \infty$.
+  In particular, $u(0, \xi) = Y_0$.
+\end{theorem}
+The algorithm runs the BSDE forward in time. For a starting value
+$y \in \mathbb{R}$ and an adapted, square-integrable process $Z$, let
+\begin{equation}
+  \label{eq:forward-bsde}
+  Y_t^{y, Z} = y - \int_0^t f(s, X_s, Y_s^{y, Z}, Z_s) \, \mathrm{d}s
+  + \int_0^t Z_s \cdot \mathrm{d}W_s,
+  \qquad t \in [0, T],
+\end{equation}
+and minimise $\mathbb{E}\bigl[|Y_T^{y, Z} - g(X_T)|^2\bigr]$ over $(y, Z)$.
+By \cref{thm:feynman-kac}, this loss is zero for $y = u(0, \xi)$ and
+$Z_t = \sigma^\top(t, X_t) \nabla_x u(t, X_t)$. Conversely, if the loss is
+zero, then $Y_T^{y, Z} = g(X_T)$ almost surely, and
+subtracting~\eqref{eq:forward-bsde} at times $t$ and $T$ shows that
+$(Y^{y, Z}, Z)$ solves~\eqref{eq:bsde}. By uniqueness, it is the solution given
+by the theorem, hence $y = Y_0 = u(0, \xi)$.
+
+The paper divides $[0, T]$ into $N$ time steps
+$(0, \Delta t, \dots, N \Delta t = T)$, with $t_n = n \Delta t$, and for each
+time step $n = 1, \dots, N - 1$ trains a neural network $\phi_{\theta_n}$ to
+learn $\sigma^\top \nabla_x u(n \Delta t, \cdot)$.
+There are only $N - 1$ networks: since $X_0 = \xi$ is
+deterministic, the gradient at time $0$ is a single vector
+$\zeta \in \mathbb{R}^d$, which is learned directly, as is the initial value
+$y \in \mathbb{R}$. Given the Brownian increments
+$\Delta W_n = W_{t_{n+1}} - W_{t_n}$, the algorithm first simulates $X$,
+starting from $X_0 = \xi$, for instance with an Euler scheme:
+\begin{equation}
+  \label{eq:scheme-x}
+  X_{n+1} = X_n + \mu(t_n, X_n) \, \Delta t + \sigma(t_n, X_n) \, \Delta W_n,
+  \qquad n = 0, \dots, N - 1.
+\end{equation}
+When the SDE can be solved explicitly, as in all the examples below, the exact
+solution is used instead. Then, with the same increments, it computes $Y$ from
+$Y_0 = y$:
+\begin{equation}
+  \label{eq:scheme-y}
+  Y_{n+1} = Y_n - f(t_n, X_n, Y_n, Z_n) \, \Delta t + Z_n \cdot \Delta W_n,
+  \qquad
+  Z_0 = \zeta, \quad Z_n = \phi_{\theta_n}(X_n) \ \text{for } n \ge 1.
+\end{equation}
+It then computes the error between $Y_N$ and $g(X_N)$. All the neural networks,
+together with $Y_0$ and $\zeta$, are then trained to minimise this difference.
+At the end of the algorithm, one gets the value $Y_0$ by looking at the
+weights which have been optimized.
+
+After explaining the algorithm it uses, the paper then shows its
+empirical results on several
+examples where there is an analytical solution. Unless stated
+otherwise, $\mu = 0$, $\xi = 0$ and $\sigma$ is a constant multiple of the
+identity $I_d$; the parameters are summarised in~\cref{tab:problems}.
+
+\begin{description}
+  \item[Allen--Cahn equation.] A reaction--diffusion equation from the theory of
+    phase separation:
+    \[
+      \partial_t u + \Delta u + u - u^3 = 0,
+      \qquad g(x) = \frac{1}{2 + \frac{2}{5} \|x\|^2},
+    \]
+    that is $\sigma = \sqrt{2} I_d$ and $f(t, x, y, z) = y - y^3$. The
+    nonlinearity does not depend on the gradient.
+
+  \item[Hamilton--Jacobi--Bellman equation.] The value function of a stochastic
+    control problem whose control is penalised quadratically:
+    \[
+      \partial_t u + \Delta u - \|\nabla_x u\|^2 = 0,
+      \qquad g(x) = \log\Bigl(\frac{1 + \|x\|^2}{2}\Bigr),
+    \]
+    that is $\sigma = \sqrt{2} I_d$ and
+    $f(t, x, y, z) = -\frac{1}{2} \|z\|^2$, since
+    $z = \sqrt{2} \nabla_x u$.\footnote{The paper prints $f = -\|z\|^2$, which
+      solves the equation with $2 \|\nabla_x u\|^2$; its code uses
+    $-\|z\|^2 / 2$.}
+    The Cole--Hopf transformation gives the solution in closed form,
+    $u(t, x) = -\log \mathbb{E}\bigl[\exp\bigl(-g(x + \sqrt{2}
+    W_{T-t})\bigr)\bigr]$, which is evaluated by Monte Carlo.
+
+  \item[Pricing with different interest rates.] A European option on $d = 100$
+    stocks, when money is borrowed at the rate $R^b$ and lent at the rate
+    $R^l < R^b$~\citep{bergman1995option}. Each stock follows a geometric
+    Brownian motion, $\mu(x) = \bar\mu x$ and
+    $\sigma(x) = \bar\sigma \operatorname{diag}(x)$, with $\bar\mu = 0.06$,
+    $\bar\sigma = 0.2$ and $\xi = (100, \dots, 100)$. With $R^l = 0.04$ and
+    $R^b = 0.06$,
+    \begin{gather*}
+      f(t, x, y, z) = -R^l y - \frac{\bar\mu - R^l}{\bar\sigma} \sum_{i=1}^d z_i
+      + (R^b - R^l) \Bigl(\frac{1}{\bar\sigma} \sum_{i=1}^d z_i - y\Bigr)^+, \\
+      g(x) = \bigl(\max_i x_i - 120\bigr)^+ - 2 \bigl(\max_i x_i - 150\bigr)^+.
+    \end{gather*}
+    The only nonlinearity is the positive part: money is borrowed when the
+    amount invested in the stocks, $\frac{1}{\bar\sigma} \sum_i z_i$, exceeds
+    the wealth $y$. Neither $f$ nor $g$ is differentiable.
+
+  \item[Burgers-type equation.] A nonlinearity which couples $u$ and its
+    gradient:
+    \[
+      \partial_t u + \frac{d^2}{2} \Delta u
+      + \Bigl(u - \frac{2 + d}{2d}\Bigr) d \sum_{i=1}^d \partial_{x_i} u = 0,
+    \]
+    that is $\sigma = d \, I_d$\footnote{The paper prints
+      $\sigma = d / \sqrt{2}$, which does not give the factor $d^2 /
+      2$; its code
+    uses $\sigma = d$.} and
+    $f(t, x, y, z) = \bigl(y - \frac{2 + d}{2d}\bigr) \sum_i z_i$. The solution
+    is explicit,
+    $u(t, x) = \bigl(1 + \exp(-t - \frac{1}{d} \sum_i x_i)\bigr)^{-1}$, and
+    $g = u(T, \cdot)$. Two cases are considered: $d = 20$, $T = 1$ and
+    $d = 50$, $T = 0.2$.
+
+  \item[Quadratically growing derivatives.] An equation built from a given
+    function
+    $\psi(t, x) = \sin\bigl((T - t + \frac{1}{d} \|x\|^2)^\alpha\bigr)$, with
+    $\alpha = 0.4$:\footnote{The paper prints $\|x\|^2$ instead of
+      $\frac{1}{d} \|x\|^2$, but its code and its reported value use
+    $\frac{1}{d} \|x\|^2$.}
+    \[
+      \partial_t u + \|\nabla_x u\|^2 + \frac{1}{2} \Delta u
+      = \partial_t \psi + \|\nabla_x \psi\|^2 + \frac{1}{2} \Delta \psi,
+    \]
+    whose solution is $u = \psi$. Here $\sigma = I_d$ and
+    $f(t, x, y, z) = \|z\|^2 - \partial_t \psi - \|\nabla_x \psi\|^2
+    - \frac{1}{2} \Delta \psi$. The driver grows quadratically in $z$, so it is
+    not Lipschitz, and since $\alpha < 1$ the derivatives of the solution are
+    unbounded near $(T, 0)$.
+
+  \item[Reaction--diffusion equation.] An oscillating explicit solution,
+    \[
+      \partial_t u + \frac{1}{2} \Delta u
+      + \min\bigl\{1, (u - u^*)^2\bigr\} = 0,
+      \qquad
+      u^*(t, x) = 1 + \kappa + \sin\Bigl(\lambda \sum_{i=1}^d x_i\Bigr)
+      e^{\lambda^2 d (t - T) / 2},
+    \]
+    with $\kappa = 0.6$ and $\lambda = 1 / \sqrt{d}$, whose solution is
+    $u = u^*$. Here $\sigma = I_d$, $g = u^*(T, \cdot)$ and
+    $f(t, x, y, z) = \min\bigl\{1, (y - u^*(t, x))^2\bigr\}$, which depends on
+    $t$ and $x$.
+\end{description}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{l c c c c c l l}
+    \toprule
+    Problem & Section & $d$ & $T$ & $N$ & $\xi$ & $u(0, \xi)$ & Reference \\
+    \midrule
+    Allen--Cahn & 4.2 & 100 & 0.3 & 20 & $0$ & 0.052802 & Branching diffusion \\
+    HJB & 4.3 & 100 & 1 & 20 & $0$ & 4.5901 & Cole--Hopf, Monte Carlo \\
+    Pricing & 4.4 & 100 & 0.5 & 20 & $100 \cdot \mathbf{1}$ & 21.299 &
+    Multilevel Picard \\
+    Burgers & 4.5 & 20 & 1 & 80 & $0$ & 0.5 & Explicit \\
+    Burgers & 4.5 & 50 & 0.2 & 30 & $0$ & 0.5 & Explicit \\
+    Quadratic gradient & 4.6 & 100 & 1 & 30 & $0$ & $\sin(1) \approx
+    0.84147$ & Explicit \\
+    Reaction--diffusion & 4.7 & 100 & 1 & 30 & $0$ & 1.6 & Explicit \\
+    \bottomrule
+  \end{tabular}
+  \caption{Test problems of~\citet{e2017deep}: section of the paper, dimension
+    $d$, horizon $T$, number of time steps $N$, starting point $\xi$ (with
+    $\mathbf{1} = (1, \dots, 1)$), and
+  reference value of $u(0, \xi)$ with the method used to compute it.}
+  \label{tab:problems}
+\end{table}
+
+\section{The limitations}
+
+Though the paper's algorithm is well stated, there are no results of
+convergence, one might wonder
+if we can apply it to solve a PDE for which we don't know the
+solution and have no ground truth to compare this new approach to.
+
+The paper claims that its algorithm is much more tractable than a
+grid-based approach, which is true. However, one may regret that we
+have to train a new neural net for each timestep and can't reuse the
+same one, which
+increases the memory and time cost.
+
+The algorithm does not take into consideration that the prediction of
+a past layer could help the following, indeed, if $u$ is smooth
+enough, one might
+wish that $\nabla u(k \Delta t, X_{k \Delta t}) \sim \nabla u((k+1)
+\Delta t, X_{(k+1) \Delta t})$.
+It neither considers that as $n$ comes close to $N$, the gradient of $u$
+should look like the same as the gradient of $g$
+because at time $T$, $u$ replicates $g$.
+\section{Our ideas and results}
+
+\section{Annex}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

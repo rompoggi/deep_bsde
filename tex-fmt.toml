@@ -1,0 +1,4 @@
+# LaTeX formatting, used by tex-fmt (VS Code formats on save; or run `tex-fmt paper/*.tex`)
+wrap = true
+wraplen = 80
+tabsize = 2
