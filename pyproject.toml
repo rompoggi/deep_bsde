@@ -9,3 +9,10 @@ dependencies = [
     "matplotlib",
     "wandb>=0.32.0",
 ]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

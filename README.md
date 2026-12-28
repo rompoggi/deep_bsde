@@ -96,6 +96,14 @@ for seed in 1 2 3 4 5; do uv run main.py hjb --wandb --seed $seed; done
 
 Without an internet connection, or without an account yet, add `WANDB_MODE=offline` before the command, and upload the runs later with `uv run wandb sync wandb/offline-run-*`.
 
+## Tests
+
+```bash
+uv run pytest
+```
+
+The tests check that the exact solutions satisfy their PDE, recompute the reference value of HJB, and run the solver on small problems with a known solution.
+
 ## License
 
 [MIT](LICENSE)
