@@ -88,6 +88,12 @@ Runs go to the `deep-bsde` project. Each experiment has its own section of chart
 
 Logged values: u(0, ξ), relative error, training loss and learning rate at each step, validation loss every 100 steps, and the parameters and figure of the run.
 
+To launch all the runs of the report (7 equations, 6 configurations, 5 seeds), or only the ones which are missing in `results/`:
+
+```bash
+uv run run_all.py --jobs 4
+```
+
 To average several seeds as in the paper:
 
 ```bash
