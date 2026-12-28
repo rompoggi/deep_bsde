@@ -1,10 +1,11 @@
 """
 Compares the configurations of run_all.py, from the runs saved in results/ by main.py.
 
-Prints the tables of the report, and saves results/summary.png and results/training.png.
+Prints the tables of the report, and saves summary.png, training.png and runs.csv (one line per run) in results/.
 Only the runs with the parameters of the experiment files are used.
 """
 import argparse
+import csv
 import importlib
 import json
 from collections import defaultdict
@@ -87,6 +88,18 @@ def print_table(title, runs, key, fmt, zero_key=None):
     print()
 
 
+def save_csv(runs, path):
+    columns = ["error", "final_u", "explained", "path_error"]
+    with open(path, "w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(["experiment", "config", "seed", *columns])
+        for name, configs in runs.items():
+            for config in CONFIGS:
+                for run in sorted(configs[config], key=lambda run: run["seed"]):
+                    values = ["" if run[column] is None else f"{run[column]:.5g}" for column in columns]
+                    writer.writerow([name, config, run["seed"], *values])
+
+
 def style(ax):
     ax.grid(color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
@@ -105,24 +118,28 @@ def plot_summary(runs, path):
         for ax, key, zero in [(axes[0, column], "error", zero_error), (axes[1, column], "explained", 0)]:
             for y, config in zip(positions, CONFIGS):
                 values = np.array([run[key] for run in configs[config]])
-                if key == "explained":
-                    values = values.clip(-0.2)  # far below 0 is not more interesting than below 0
+                if not len(values):
+                    continue
+                if key == "explained" and values.mean() < -0.25:  # out of the figure: an arrow and the mean
+                    ax.annotate(f"mean {values.mean():.0%}", xy=(-0.24, y), xytext=(0.06, y), color=MUTED, fontsize=9, va="center",
+                                arrowprops={"arrowstyle": "->", "color": MUTED}, zorder=5)
+                    continue
                 ax.scatter(values, np.full(len(values), y), s=36, color="#257de0", alpha=0.45, linewidth=0, zorder=3)
-                if len(values):
-                    ax.plot([values.mean()] * 2, [y - 0.28, y + 0.28], color=INK, linewidth=2, zorder=4)
+                ax.plot([values.mean()] * 2, [y - 0.28, y + 0.28], color=INK, linewidth=2, zorder=4)
             ax.axvline(zero, color=MUTED, linewidth=1.5, linestyle=(0, (4, 3)), zorder=2)
             style(ax)
             ax.grid(axis="y", visible=False)
         axes[0, column].set_xscale("log")
         axes[0, column].xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{100 * value:g}%"))
-        axes[0, column].xaxis.set_major_locator(LogLocator(subs=(1, 2, 5), numticks=6))
+        axes[0, column].xaxis.set_major_locator(LogLocator(numticks=5))
         axes[0, column].xaxis.set_minor_formatter(NullFormatter())
         axes[0, column].set_title(name, color=INK, fontsize=11)
         axes[1, column].set_xlim(-0.25, 1.05)
         axes[1, column].set_xticks([0, 0.5, 1])
         axes[1, column].xaxis.set_major_formatter(PercentFormatter(1))
 
-    axes[0, 0].set_yticks(positions, CONFIGS, color=INK)
+    for ax in axes[:, 0]:
+        ax.set_yticks(positions, CONFIGS, color=INK)
     fig.tight_layout(rect=(0, 0, 1, 0.94), h_pad=4)
     for row, offset, text in zip(axes, [0.065, 0.02], ["Relative error on $u(0, \\xi)$ (lower is better)", "Variance explained by the gradient (higher is better)"]):
         box = row[0].get_position()
@@ -134,7 +151,7 @@ def plot_summary(runs, path):
 
 
 def plot_training(runs, path):
-    """Error and validation loss during the training: mean over the seeds, and range."""
+    """Error and validation loss during the training: mean over the seeds, and range between the lowest and the highest seed."""
     fig, axes = plt.subplots(2, len(runs), figsize=(3.2 * len(runs), 6), squeeze=False, sharex="col")
     for column, (name, configs) in enumerate(runs.items()):
         for config, color in CURVES.items():
@@ -182,5 +199,6 @@ if __name__ == "__main__":
     print_table("Error along the paths", {name: configs for name, configs in runs.items() if next(iter(configs.values()))[0]["path_error"] is not None}, "path_error", ".1%")
     print_table("Duration (s)", runs, "duration", ".0f")
 
+    save_csv(runs, args.folder / "runs.csv")
     plot_summary(runs, args.folder / "summary.png")
     plot_training(runs, args.folder / "training.png")

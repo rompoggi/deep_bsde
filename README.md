@@ -4,13 +4,13 @@ Romain Poggi, Aymeric Sabrié, Thomas Turkieh (equal contributions)
 
 PyTorch implementation of [Deep learning-based numerical methods for high-dimensional parabolic partial differential equations and backward stochastic differential equations](https://arxiv.org/abs/1706.04702).
 
-We reproduce the experiments of the paper, then compare four ways to approximate the gradient:
+We reproduce the experiments of the paper, then compare six ways to approximate the gradient, with 5 seeds each (210 runs):
 
-- A single network taking the time as an input can replace the N - 1 networks of the paper. Its size does not depend on N.
-- Starting from the gradient of the final condition divides the error by about 5 on HJB (0.04%) and on the quadratic gradient example (0.02%).
-- On four of the six equations, no network learns the gradient: a gradient equal to zero gives about the same error. These equations cannot rank the models.
+- Starting from the gradient of the final condition divides the error by 7 on HJB (0.03%) and by 5 on the quadratic gradient example (0.02%).
+- A single network taking the time as an input can replace the N - 1 networks of the paper on reaction-diffusion and Burgers with d = 50, but not on Burgers with d = 20.
+- On four of the seven experiments, no network learns the gradient from scratch: a gradient equal to zero gives about the same error. These equations cannot rank the models.
 
-![Relative error and validation loss of the four models](figures/comparison.png)
+![Relative error and variance explained by the gradient, for each seed](figures/summary.png)
 
 Details and limits are in [REPORT.md](REPORT.md).
 
