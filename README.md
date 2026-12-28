@@ -51,11 +51,10 @@ uv run main.py hjb --model time_fourier
 
 The last three use layer norm and a fixed rescaling of X instead of batch norm. Their network is trained with a smaller learning rate than u(0, ξ) (`--lr-scale`, 0.03 or 0.1 by default): with the same one, they compensate a wrong u(0, ξ) with a wrong gradient, and the training gets stuck.
 
-To compare the models on all the runs saved in `results/` (table and `results/comparison.png`):
+To compare the models on the runs launched by `run_all.py` (tables, `results/summary.png` and `results/training.png`):
 
 ```bash
-uv run compare.py            # runs in float64
-uv run compare.py --float32  # runs launched with --float32
+uv run compare.py
 ```
 
 Only the runs with the parameters of the experiment files and the default settings of the models are compared.

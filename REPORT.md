@@ -98,7 +98,8 @@ One network is indeed much cheaper for a large N. Without `skip`, more time step
 ```bash
 uv run main.py hjb --model time_scalar --schedule cosine --payoff skip --float32
 uv run main.py hjb --model time_scalar --schedule cosine --payoff skip --N 50 --float32
-uv run compare.py --float32  # the four models, without the options
+uv run run_all.py --jobs 4  # all the runs with 5 seeds
+uv run compare.py           # tables and figures
 ```
 
 In Weights & Biases, the runs have the tags `final`, `size_schedule`, `payoff`, `N_study`, `search` and `float64_check`. Training curves of the four models:

@@ -1,7 +1,7 @@
 """
-Compares the models, from the runs saved in results/ by main.py.
+Compares the configurations of run_all.py, from the runs saved in results/ by main.py.
 
-Prints a table, and saves results/comparison.png.
+Prints the tables of the report, and saves results/summary.png and results/training.png.
 Only the runs with the parameters of the experiment files are used.
 """
 import argparse
@@ -12,106 +12,175 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter, PercentFormatter
 
 from models import MODELS
+from run_all import CONFIGS, EXPERIMENTS
 
-COLORS = dict(zip(MODELS, ["#257de0", "#f47230", "#00b894", "#f2a600"]))
+# options of each configuration, as saved by main.py
+OPTIONS = {
+    "separate": {"model": "separate"},
+    "time_scalar": {"model": "time_scalar"},
+    "time_fourier": {"model": "time_fourier"},
+    "recurrent": {"model": "recurrent"},
+    "cosine": {"model": "time_scalar", "schedule": "cosine"},
+    "cosine_skip": {"model": "time_scalar", "schedule": "cosine", "payoff": "skip"},
+}
+assert list(OPTIONS) == list(CONFIGS)
+
+# configurations of the figure of the training curves
+CURVES = {"separate": "#257de0", "time_scalar": "#f47230", "cosine_skip": "#00b894"}
+
+INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e1e0d9"
 
 
-# options added later, missing in the first saved files
-DEFAULT_OPTIONS = {"payoff": "none", "scale_output": False, "schedule": "constant"}
-
-
-def expected_config(name, model):
-    """Parameters of a run launched without changing the experiment file and the model."""
+def expected_config(name, config):
+    """Parameters of a run launched by run_all.py."""
     exp = importlib.import_module(f"experiments.{name}")
-    config = {key: getattr(exp, key) for key in ["d", "T", "N", "u_init", "steps", "batch_size", "lr"]}
-    if model == "separate":
-        config.update(hidden=exp.d + 10, lr_scale=1.0)
+    options = {"schedule": "constant", "payoff": "none", "scale_output": False, **OPTIONS[config]}
+    if options["model"] == "separate":
+        options.update(hidden=exp.d + 10, lr_scale=1.0)
     else:
-        config.update(hidden=MODELS[model].keywords["h"], lr_scale=MODELS[model].keywords["lr_scale"])
-    config.update(DEFAULT_OPTIONS)
-    return json.loads(json.dumps(config))  # tuples become lists, as in the saved files
+        options.update({key: MODELS[options["model"]].keywords[arg] for key, arg in [("hidden", "h"), ("lr_scale", "lr_scale")]})
+    options.update({key: getattr(exp, key) for key in ["d", "T", "N", "u_init", "steps", "batch_size", "lr"]})
+    return json.loads(json.dumps(options))  # tuples become lists, as in the saved files
 
 
 def load_runs(folder, dtype):
-    """Returns runs[experiment][model], a list with one run per seed."""
+    """Returns runs[experiment][config], a list with one run per seed."""
+    expected = {(name, config): expected_config(name, config) for name in EXPERIMENTS for config in CONFIGS}
     runs = defaultdict(lambda: defaultdict(list))
+    ignored = 0
     for path in sorted(folder.glob("*.json")):
-        run = {**DEFAULT_OPTIONS, **json.loads(path.read_text())}
-        try:
-            expected = {**expected_config(run["experiment"], run["model"]), "dtype": dtype}
-        except (ModuleNotFoundError, KeyError):
-            print(f"Skipped {path.name}: unknown experiment or model")
+        run = json.loads(path.read_text())
+        found = [config for config in CONFIGS if (run["experiment"], config) in expected and run["dtype"] == dtype and "explained" in run
+                 and all(run.get(key) == value for key, value in expected[run["experiment"], config].items())]
+        if not found:
+            ignored += 1
             continue
-        if all(run.get(key) == value for key, value in expected.items()):
-            run["error"] = np.abs(np.array(run["u"]) / run["u_ref"] - 1)
-            runs[run["experiment"]][run["model"]].append(run)
+        run["errors"] = np.abs(np.array(run["u"]) / run["u_ref"] - 1)
+        last = len(run["u"]) // 10
+        run["error"] = run["errors"][-last:].mean()  # over the last 10% of the training, because u(0, xi) is noisy
+        run["final_u"] = np.mean(run["u"][-last:])
+        run["zero_error"] = abs(run["zero_u"] / run["u_ref"] - 1)
+        runs[run["experiment"]][found[0]].append(run)
+    if ignored:
+        print(f"{ignored} files with other parameters were ignored\n")
     return runs
 
 
-def steps_to_reach(error, threshold=0.01):
-    """First step after which the error stays below the threshold."""
-    above = np.flatnonzero(~(error < threshold))  # also true for nan
-    if len(above) == 0:
-        return 0
-    return above[-1] + 2 if above[-1] + 1 < len(error) else np.nan
-
-
-def summary(values, fmt):
-    if any(value is None or np.isnan(value) for value in values):
+def summary(runs, key, fmt):
+    """Mean and standard deviation over the seeds."""
+    values = [run[key] for run in runs]
+    if not values or any(value is None or np.isnan(value) for value in values):
         return "-"
     text = format(np.mean(values), fmt)
     return f"{text} ± {format(np.std(values, ddof=1), fmt)}" if len(values) > 1 else text
 
 
+def print_table(title, runs, key, fmt, zero_key=None):
+    print(f"{title}\n\n| Equation | {'Zero gradient | ' if zero_key else ''}{' | '.join(f'`{config}`' for config in CONFIGS)} |")
+    print("| --- " * (len(CONFIGS) + 1 + bool(zero_key)) + "|")
+    for name, configs in runs.items():
+        zero = [summary([seeds[0] for seeds in configs.values()][:1], zero_key, fmt)] if zero_key else []
+        print(f"| {name} | " + " | ".join(zero + [summary(configs[config], key, fmt) for config in CONFIGS]) + " |")
+    print()
+
+
+def style(ax):
+    ax.grid(color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.spines["bottom"].set_color(GRID)
+    ax.tick_params(which="both", colors=MUTED, length=0)
+
+
+def plot_summary(runs, path):
+    """One dot per seed: error on u(0, xi), and part of the variance explained by the gradient."""
+    fig, axes = plt.subplots(2, len(runs), figsize=(2.6 * len(runs) + 1.4, 6), squeeze=False, sharey=True)
+    positions = np.arange(len(CONFIGS))[::-1]
+
+    for column, (name, configs) in enumerate(runs.items()):
+        zero_error = next(iter(configs.values()))[0]["zero_error"]
+        for ax, key, zero in [(axes[0, column], "error", zero_error), (axes[1, column], "explained", 0)]:
+            for y, config in zip(positions, CONFIGS):
+                values = np.array([run[key] for run in configs[config]])
+                if key == "explained":
+                    values = values.clip(-0.2)  # far below 0 is not more interesting than below 0
+                ax.scatter(values, np.full(len(values), y), s=36, color="#257de0", alpha=0.45, linewidth=0, zorder=3)
+                if len(values):
+                    ax.plot([values.mean()] * 2, [y - 0.28, y + 0.28], color=INK, linewidth=2, zorder=4)
+            ax.axvline(zero, color=MUTED, linewidth=1.5, linestyle=(0, (4, 3)), zorder=2)
+            style(ax)
+            ax.grid(axis="y", visible=False)
+        axes[0, column].set_xscale("log")
+        axes[0, column].xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{100 * value:g}%"))
+        axes[0, column].xaxis.set_major_locator(LogLocator(subs=(1, 2, 5), numticks=6))
+        axes[0, column].xaxis.set_minor_formatter(NullFormatter())
+        axes[0, column].set_title(name, color=INK, fontsize=11)
+        axes[1, column].set_xlim(-0.25, 1.05)
+        axes[1, column].set_xticks([0, 0.5, 1])
+        axes[1, column].xaxis.set_major_formatter(PercentFormatter(1))
+
+    axes[0, 0].set_yticks(positions, CONFIGS, color=INK)
+    fig.tight_layout(rect=(0, 0, 1, 0.94), h_pad=4)
+    for row, offset, text in zip(axes, [0.065, 0.02], ["Relative error on $u(0, \\xi)$ (lower is better)", "Variance explained by the gradient (higher is better)"]):
+        box = row[0].get_position()
+        fig.text(0.01, box.y1 + offset, text, color=INK, fontsize=12, fontweight="bold")
+    handles = [plt.Line2D([], [], color="#257de0", marker="o", linestyle="", alpha=0.45), plt.Line2D([], [], color=INK, linewidth=2),
+               plt.Line2D([], [], color=MUTED, linewidth=1.5, linestyle=(0, (4, 3)))]
+    fig.legend(handles, ["one seed", "mean", "zero gradient"], loc="upper right", ncol=3, frameon=False)
+    fig.savefig(path, dpi=200)
+
+
+def plot_training(runs, path):
+    """Error and validation loss during the training: mean over the seeds, and range."""
+    fig, axes = plt.subplots(2, len(runs), figsize=(3.2 * len(runs), 6), squeeze=False, sharex="col")
+    for column, (name, configs) in enumerate(runs.items()):
+        for config, color in CURVES.items():
+            seeds = configs[config]
+            if not seeds:
+                continue
+            errors = np.array([run["errors"] for run in seeds])
+            window = max(1, errors.shape[1] // 100)  # one point is the mean of 1% of the training
+            errors = errors[:, :errors.shape[1] // window * window].reshape(len(seeds), -1, window).mean(axis=2)
+            losses = np.array([run["losses"] for run in seeds])
+            for ax, x, y in [(axes[0, column], (np.arange(errors.shape[1]) + 0.5) * window, errors), (axes[1, column], losses[0, :, 0], losses[:, :, 1])]:
+                ax.semilogy(x, y.mean(axis=0), color=color, linewidth=2)
+                ax.fill_between(x, y.min(axis=0), y.max(axis=0), color=color, alpha=0.15, linewidth=0)
+        axes[0, column].set_title(name, color=INK, fontsize=11)
+        axes[1, column].set_xlabel("Training step", color=MUTED)
+        for ax in axes[:, column]:
+            style(ax)
+            ax.locator_params(axis="x", nbins=4)
+    axes[0, 0].set_ylabel(r"Relative error on $u(0, \xi)$", color=INK)
+    axes[1, 0].set_ylabel("Validation loss", color=INK)
+    fig.legend([plt.Line2D([], [], color=color, linewidth=2) for color in CURVES.values()], CURVES, loc="upper center", ncol=len(CURVES), frameon=False)
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    fig.savefig(path, dpi=200)
+
+
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description="Compare the models on the runs of results/")
+    parser = argparse.ArgumentParser(description="Compare the configurations on the runs of results/")
     parser.add_argument("--folder", type=Path, default=Path("results"))
-    parser.add_argument("--float32", action="store_true", help="use the runs launched with --float32")
+    parser.add_argument("--float64", action="store_true", help="use the runs launched without --float32")
     args = parser.parse_args()
 
-    runs = load_runs(args.folder, "float32" if args.float32 else "float64")
-    if not runs:
+    found = load_runs(args.folder, "float64" if args.float64 else "float32")
+    if not found:
         parser.exit(1, f"No complete run in {args.folder}/\n")
+    runs = {name: found[name] for name in EXPERIMENTS if name in found}
 
-    print("| Experiment | Model | Parameters | Seeds | Error on u(0, xi) | Steps to stay below 1% | Validation loss | Error along paths |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    for name, configs in runs.items():
+        print(f"{name}: " + ", ".join(f"{config} {len(configs[config])}" for config in CONFIGS))
+    print("\nMean ± standard deviation over the seeds.\n")
 
-    fig, axes = plt.subplots(2, len(runs), figsize=(4 * len(runs), 6.5), squeeze=False, sharex="col")
+    print_table("Relative error on u(0, xi), last 10% of the training", runs, "error", ".2%", "zero_error")
+    print_table("Estimate of u(0, xi), last 10% of the training", runs, "final_u", ".4f", "zero_u")
+    print_table("Variance explained by the gradient", runs, "explained", ".0%")
+    print_table("Error along the paths", {name: configs for name, configs in runs.items() if next(iter(configs.values()))[0]["path_error"] is not None}, "path_error", ".1%")
+    print_table("Duration (s)", runs, "duration", ".0f")
 
-    for column, (experiment, models) in enumerate(runs.items()):
-        for model in MODELS:
-            if model not in models:
-                continue
-            seeds = models[model]
-
-            print(f"| {experiment} | {model} | {seeds[0]['n_params']:,} | {len(seeds)}"
-                  f" | {summary([run['error'][-1] for run in seeds], '.2%')}"
-                  f" | {summary([steps_to_reach(run['error']) for run in seeds], '.0f')}"
-                  f" | {summary([run['losses'][-1][1] for run in seeds], '.2e')}"
-                  f" | {summary([run['path_error'] for run in seeds], '.2%')} |")
-
-            errors = np.array([run["error"] for run in seeds])
-            losses = np.array([run["losses"] for run in seeds])
-            curves = [(np.arange(1, errors.shape[1] + 1), errors), (losses[0, :, 0], losses[:, :, 1])]
-
-            for ax, (x, y) in zip(axes[:, column], curves):
-                ax.semilogy(x, y.mean(axis=0), color=COLORS[model], linewidth=1.5, label=model)
-                if len(seeds) > 1:
-                    ax.fill_between(x, y.min(axis=0), y.max(axis=0), color=COLORS[model], alpha=0.15, linewidth=0)
-
-        axes[0, column].set_title(experiment)
-        axes[1, column].set_xlabel("Training step")
-        for ax in axes[:, column]:
-            ax.grid(alpha=0.2)
-            ax.spines[["top", "right"]].set_visible(False)
-
-    axes[0, 0].set_ylabel(r"Relative error on $u(0,\xi)$")
-    axes[1, 0].set_ylabel("Validation loss")
-
-    handles = [plt.Line2D([], [], color=COLORS[model], linewidth=2, label=model) for model in MODELS]
-    fig.legend(handles=handles, loc="upper center", ncol=len(MODELS), frameon=False)
-    fig.tight_layout(rect=(0, 0, 1, 0.94))
-    fig.savefig(args.folder / "comparison.png", dpi=200)
+    plot_summary(runs, args.folder / "summary.png")
+    plot_training(runs, args.folder / "training.png")
