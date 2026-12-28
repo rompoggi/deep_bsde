@@ -4,6 +4,16 @@ Romain Poggi, Aymeric Sabrié, Thomas Turkieh (equal contributions)
 
 PyTorch implementation of [Deep learning-based numerical methods for high-dimensional parabolic partial differential equations and backward stochastic differential equations](https://arxiv.org/abs/1706.04702).
 
+We reproduce the experiments of the paper, then compare four ways to approximate the gradient:
+
+- A single network taking the time as an input can replace the N - 1 networks of the paper. Its size does not depend on N.
+- Starting from the gradient of the final condition divides the error by about 5 on HJB (0.04%) and on the quadratic gradient example (0.02%).
+- On four of the six equations, no network learns the gradient: a gradient equal to zero gives about the same error. These equations cannot rank the models.
+
+![Relative error and validation loss of the four models](figures/comparison.png)
+
+Details and limits are in [REPORT.md](REPORT.md).
+
 ## Usage
 
 Install [uv](https://docs.astral.sh/uv/) and run an experiment of the paper:
@@ -50,8 +60,6 @@ uv run compare.py --float32  # runs launched with --float32
 
 Only the runs with the parameters of the experiment files and the default settings of the models are compared.
 
-The results are in [REPORT.md](REPORT.md).
-
 ### Other parameters
 
 Some parameters can also be changed from the command line:
@@ -87,3 +95,7 @@ for seed in 1 2 3 4 5; do uv run main.py hjb --wandb --seed $seed; done
 ```
 
 Without an internet connection, or without an account yet, add `WANDB_MODE=offline` before the command, and upload the runs later with `uv run wandb sync wandb/offline-run-*`.
+
+## License
+
+[MIT](LICENSE)
