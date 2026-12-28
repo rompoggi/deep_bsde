@@ -98,6 +98,16 @@ def test_training_finds_the_solution():
     assert losses[-1][1] < losses[0][1] / 10
 
 
+def test_zero_gradient():
+    """With f = 0 and Z = 0, the best u is the mean of g(X), and the loss is its variance."""
+    solver = make_solver()
+    dW, X = solver.sample_paths(4096)
+    G = squared_norm(X[:, -1])
+    u, loss = solver.zero_gradient(dW, X)
+    assert u == pytest.approx(G.mean().item(), rel=1e-4)
+    assert loss == pytest.approx(G.var(correction=0).item(), rel=1e-4)
+
+
 def test_learning_rate():
     assert learning_rate(1e-2, 500) == 1e-2
     schedule = [(100, 1e-2), (200, 1e-3)]
