@@ -60,11 +60,13 @@ Relative error along the paths, between Yₙ and u(tₙ, Xₙ), when the exact s
 
 **Why a zero gradient works so well.** In dimension 100, |X| is almost the same on every path. When g depends on |x|, g(X) hardly varies, so its mean is enough to find u(0, ξ). The remaining signal is small, and hard to find in 100 dimensions.
 
-**Burgers with d = 20.** This is the only experiment where the shared networks fail. Their final loss is lower than the one of `separate` (0.0019 instead of 0.0026), but u(0, ξ) is wrong by several percent. The next section explains why. One seed of `recurrent` also diverged during the training (29% error). Without it, its error is 1.7%.
+**Burgers with d = 20.** This is the only experiment where the shared networks fail. Their final loss is lower than the one of `separate` (0.0019 instead of 0.0026), but u(0, ξ) is wrong by several percent. The next section studies this. One seed of `recurrent` also diverged during the training (29% error). Without it, its error is 1.7%.
 
-## Why the shared networks fail on Burgers with d = 20
+## Open question: the shared networks on Burgers with d = 20
 
-**The gradient can erase the starting value.** On this equation, one step of the scheme is
+We found two problems of the training, but not yet the reason of the error in the main results.
+
+**1. The gradient can erase the starting value.** On this equation, one step of the scheme is
 
 Yₙ₊₁ = Yₙ - (Yₙ - (2+d)/(2d)) (ΣᵢZₙ,ᵢ) Δt + Zₙ·ΔWₙ
 
@@ -80,13 +82,24 @@ This is what we observe after 8000 steps at the first learning rate (1 seed). Th
 
 In the last line, u(0, ξ) is 4 times too large, and the loss does not see it. The faster the network learns, the worse it is: with 12,000 steps and a learning rate of 0.03, 0.1, 0.3 and 1 times the one of u(0, ξ), we get u(0, ξ) = 0.64, 1.53, 2.30 and 2.39, all with 98.6% to 98.8% of the variance explained.
 
-**The time discretisation hides the problem.** With the exact solution, the loss is not 0 but 0.0022 for N = 80, because of the time steps. The shared networks reach 0.0019: they fit the errors of the scheme, and a wrong u(0, ξ) costs almost nothing compared to them.
+This is clear with a large learning rate. With the one of the main results (0.03 ×), the loss still depends on u(0, ξ), so this effect alone does not explain the error.
 
-**Why it starts.** u(0, ξ) is initialised between 2 and 4, as in the authors' code, while g is between 0 and 1. The network learns to erase this wrong value before u(0, ξ) has the time to move.
+**2. The exact solution does not minimise the loss.** With the exact u(0, ξ) and the exact gradient, the loss is not 0 but 0.0022 for N = 80, because of the time steps. The shared networks reach 0.0019: they fit the errors of the scheme. Nothing then forces u(0, ξ) to be exact.
 
-**A simple correction: start from the mean of g(X_T)** (`--u-init mean`), which needs no knowledge of the solution. After 8000 steps, u(0, ξ) = 0.510 instead of 0.592, with the same loss. This is still **1 seed and a short training**: it has to be confirmed with the full training and 5 seeds.
+**What did not work: starting from the mean of g(X_T)** (`--u-init mean`). u(0, ξ) is initialised between 2 and 4, as in the authors' code, while g is between 0 and 1. We thought that the network learned to erase this wrong value. A short training with 1 seed looked good (u(0, ξ) = 0.510 after 8000 steps), but the full training with 5 seeds does not confirm it:
 
-`main.py` now saves `start_sensitivity`, the effect of u(0, ξ) on Y_N for a fixed gradient. It is 0.20 for the exact solution, 0.15 for `time_scalar` at 0.03 × and 0.02 at 1 ×. A value close to 0 means that u(0, ξ) should not be trusted.
+| Error on u(0, ξ) | `separate` | `time_scalar` | `time_fourier` | `recurrent` |
+| --- | --- | --- | --- | --- |
+| d = 20, usual start | 0.39% ± 0.16% | 8.61% ± 5.31% | 3.48% ± 1.87% | 7.22% ± 12.33% |
+| d = 20, start from the mean | 0.55% ± 0.29% | 11.41% ± 2.28% | 5.17% ± 0.56% | 51.34% ± 48.07% |
+| d = 50, usual start | 0.37% ± 0.17% | 0.33% ± 0.04% | - | - |
+| d = 50, start from the mean | 0.51% ± 0.46% | 0.21% ± 0.05% | - | - |
+
+u(0, ξ) starts close to 0.5, then moves away from it while the loss hardly decreases. The starting value is not the cause of the error.
+
+`main.py` also saves `start_sensitivity`, the effect of u(0, ξ) on Y_N for a fixed gradient. It does not detect the wrong runs: with the usual start, it is 0.10 for `separate` (0.4% error) and 0.08 for `time_scalar` (8.6% error).
+
+**Next test:** if the time steps are the cause, the error of the shared networks should decrease when N increases.
 
 ## What worked
 
@@ -169,7 +182,7 @@ This changes the ranking. The average estimates of u(0, ξ) are:
 
 1. **Use `time_scalar` with `--schedule cosine --payoff skip`** on HJB, the quadratic example and reaction-diffusion, and **`separate` on Burgers**.
 2. **Always compare with a zero gradient**, and look at the variance explained, not only at the error on u(0, ξ).
-3. **Burgers with d = 20**: confirm `--u-init mean` with 5 seeds and the full training, and look at `start_sensitivity`.
+3. **Burgers with d = 20**: compare several values of N, to know if the error comes from the time steps.
 4. **Allen-Cahn**: use a smaller learning rate for the network. Its noise is larger than the gradient to learn.
 5. **Pricing**: compare the models to 21.17 instead of 21.299.
 

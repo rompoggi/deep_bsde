@@ -69,7 +69,7 @@ uv run main.py hjb --N 50 --steps 1000 --batch-size 128 --lr 5e-3 --seed 1
 uv run main.py hjb --model time_scalar --lr-scale 0.1 --hidden 512
 uv run main.py hjb --schedule cosine  # learning rate from 3 lr to 0.03 lr
 uv run main.py hjb --model time_scalar --schedule cosine --payoff skip  # starts from the gradient of g, best on HJB
-uv run main.py burgers_d20 --model time_scalar --u-init mean  # starts from the mean of g(X_T)
+uv run main.py burgers_d20 --model time_scalar --u-init mean  # starts from the mean of g(X_T), instead of a random value
 uv run main.py hjb --float32  # about twice as fast
 uv run main.py --help
 ```

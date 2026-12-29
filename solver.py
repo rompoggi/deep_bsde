@@ -138,7 +138,8 @@ class DeepBSDE(torch.nn.Module):
     def start_sensitivity(self, dW, X, h=0.01):
         """
         Root mean square of dY_N / du(0, xi), for a fixed gradient.
-        Close to 0, the gradient makes Y_N forget its starting value: the loss does not depend on u(0, xi), which can be anything.
+        Close to 0, the gradient makes Y_N forget its starting value, and the loss does not depend on u(0, xi).
+        A larger value does not mean that u(0, xi) is right.
         """
         self.eval()
         u = self.u.item()
