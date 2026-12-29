@@ -7,7 +7,7 @@ PyTorch implementation of [Deep learning-based numerical methods for high-dimens
 We reproduce the experiments of the paper, then compare six ways to approximate the gradient, with 5 seeds each (210 runs):
 
 - Starting from the gradient of the final condition divides the error by 7 on HJB (0.03%) and by 5 on the quadratic gradient example (0.02%).
-- A single network taking the time as an input can replace the N - 1 networks of the paper on reaction-diffusion and Burgers with d = 50, but not on Burgers with d = 20.
+- A single network taking the time as an input can replace the N - 1 networks of the paper on reaction-diffusion and Burgers with d = 50, but not on Burgers with d = 20, where 80 time steps are not enough.
 - On four of the seven experiments, no network learns the gradient from scratch: a gradient equal to zero gives about the same error. These equations cannot rank the models.
 - The reference value of the pricing example, 21.299, is about 0.6% too high: lower and upper bounds give 21.17 (`pricing_reference.py`).
 

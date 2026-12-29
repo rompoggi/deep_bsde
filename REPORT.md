@@ -4,7 +4,7 @@
 
 1. **On four of the seven experiments, no network learns the gradient from scratch**, including the model of the paper. A gradient equal to zero gives about the same error on u(0, ξ). These equations (HJB, quadratic gradient, Allen-Cahn, pricing) cannot be used to rank the models.
 2. **Starting from the known gradient at the final time, σᵀ∇g(x), solves this on HJB and the quadratic example.** The error is 7 and 5 times smaller than with the model of the paper (0.03% and 0.02%).
-3. **One network taking t as an input can replace the N - 1 networks of the paper on some equations, not on all of them.** It is better on reaction-diffusion, as good on Burgers with d = 50, but much worse on Burgers with d = 20 (3% to 9% error instead of 0.4%).
+3. **One network taking t as an input can replace the N - 1 networks of the paper on some equations, not on all of them.** It is better on reaction-diffusion, as good on Burgers with d = 50, but much worse on Burgers with d = 20 (3% to 9% error instead of 0.4%). There, all the models need more time steps than the 80 of the paper.
 4. **A low loss does not guarantee a good u(0, ξ).** On Burgers with d = 20, the shared networks have a lower loss than `separate`, and an error on u(0, ξ) about 10 times larger.
 5. **The reference value of the pricing example, 21.299, is about 0.6% too high.** Lower and upper bounds give 21.17. This changes the ranking of the models.
 
@@ -62,9 +62,9 @@ Relative error along the paths, between Yₙ and u(tₙ, Xₙ), when the exact s
 
 **Burgers with d = 20.** This is the only experiment where the shared networks fail. Their final loss is lower than the one of `separate` (0.0019 instead of 0.0026), but u(0, ξ) is wrong by several percent. The next section studies this. One seed of `recurrent` also diverged during the training (29% error). Without it, its error is 1.7%.
 
-## Open question: the shared networks on Burgers with d = 20
+## The shared networks on Burgers with d = 20
 
-We found two problems of the training, but not yet the reason of the error in the main results.
+The error comes mostly from the time steps: with N = 320 instead of 80, the error of `time_scalar` goes from 8.6% to 2.8%. Why `separate` is less affected for the same N is still open.
 
 **1. The gradient can erase the starting value.** On this equation, one step of the scheme is
 
@@ -84,7 +84,20 @@ In the last line, u(0, ξ) is 4 times too large, and the loss does not see it. T
 
 This is clear with a large learning rate. With the one of the main results (0.03 ×), the loss still depends on u(0, ξ), so this effect alone does not explain the error.
 
-**2. The exact solution does not minimise the loss.** With the exact u(0, ξ) and the exact gradient, the loss is not 0 but 0.0022 for N = 80, because of the time steps. The shared networks reach 0.0019: they fit the errors of the scheme. Nothing then forces u(0, ξ) to be exact.
+**2. The exact solution does not minimise the loss.** With the exact u(0, ξ) and the exact gradient, the loss is not 0 but 0.0022 for N = 80, because of the time steps. The shared networks reach 0.0019: they fit the errors of the scheme. Nothing then forces u(0, ξ) to be exact. The effect disappears when N increases (5 seeds, exact u(0, ξ) = 0.5):
+
+| N | Loss of the exact solution | Loss of `time_scalar` | u(0, ξ), `time_scalar` | Error, `time_scalar` | Error, `separate` |
+| --- | --- | --- | --- | --- | --- |
+| 20 | 0.0098 | 0.0065 | 3.305 | 561% ± 14% | 34.9% ± 4.3% |
+| 40 | 0.0045 | 0.0036 | 0.642 | 28.4% ± 1.9% | 21.5% ± 7.8% |
+| 80 (paper) | 0.0022 | 0.0019 | 0.543 | 8.6% ± 5.3% | 0.4% ± 0.2% |
+| 160 | 0.0011 | 0.0010 | 0.540 | 8.0% ± 3.3% | 1.3% ± 0.6% |
+| 320 | 0.0005 | 0.0005 | 0.514 | 2.8% ± 1.2% | not run |
+
+- With N = 20, `time_scalar` erases u(0, ξ), which stays close to its initial value (between 2 and 4).
+- The error of `time_scalar` along the paths is about halved each time N is doubled: 25%, 14%, 7% and 4% from N = 40 to 320.
+- `separate` also fails for a small N. The mean of u(0, ξ) goes from 0.33 to 0.61, 0.50 and 0.49, so its very small error with N = 80 may be partly a compensation of errors: it is larger with N = 160.
+- Between N = 80 and 160, the error of `time_scalar` does not clearly decrease, and it stays larger than the one of `separate`. The time steps do not explain this difference.
 
 **What did not work: starting from the mean of g(X_T)** (`--u-init mean`). u(0, ξ) is initialised between 2 and 4, as in the authors' code, while g is between 0 and 1. We thought that the network learned to erase this wrong value. A short training with 1 seed looked good (u(0, ξ) = 0.510 after 8000 steps), but the full training with 5 seeds does not confirm it:
 
@@ -97,9 +110,7 @@ This is clear with a large learning rate. With the one of the main results (0.03
 
 u(0, ξ) starts close to 0.5, then moves away from it while the loss hardly decreases. The starting value is not the cause of the error.
 
-`main.py` also saves `start_sensitivity`, the effect of u(0, ξ) on Y_N for a fixed gradient. It does not detect the wrong runs: with the usual start, it is 0.10 for `separate` (0.4% error) and 0.08 for `time_scalar` (8.6% error).
-
-**Next test:** if the time steps are the cause, the error of the shared networks should decrease when N increases.
+`main.py` also saves `start_sensitivity`, the effect of u(0, ξ) on Y_N for a fixed gradient. It is close to 0 when the starting value is erased (0.001 with N = 20). It does not compare the models for a given N: with N = 80, it is 0.10 for `separate` (0.4% error) and 0.08 for `time_scalar` (8.6% error).
 
 ## What worked
 
@@ -182,7 +193,7 @@ This changes the ranking. The average estimates of u(0, ξ) are:
 
 1. **Use `time_scalar` with `--schedule cosine --payoff skip`** on HJB, the quadratic example and reaction-diffusion, and **`separate` on Burgers**.
 2. **Always compare with a zero gradient**, and look at the variance explained, not only at the error on u(0, ξ).
-3. **Burgers with d = 20**: compare several values of N, to know if the error comes from the time steps.
+3. **Burgers with d = 20**: use more than 80 time steps, or a more precise scheme for Y, and compare the loss to the one of the exact solution. Run `separate` with N = 320.
 4. **Allen-Cahn**: use a smaller learning rate for the network. Its noise is larger than the gradient to learn.
 5. **Pricing**: compare the models to 21.17 instead of 21.299.
 
