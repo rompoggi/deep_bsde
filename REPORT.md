@@ -117,7 +117,7 @@ One network is indeed much cheaper for a large N. Without `skip`, more time step
 
 ## The reference value of pricing
 
-The exact solution is not known. The paper uses u = 21.299, the mean of a multilevel Picard method whose standard deviation is 0.467 ([Table 6](https://arxiv.org/abs/1708.03223)). This is too noisy to measure errors below 1%.
+The exact solution is not known. The paper uses u = 21.299, the mean of a multilevel Picard method whose standard deviation is 0.467 over 10 runs ([Table 6](https://arxiv.org/abs/1708.03223)). The standard error of this mean is about 0.15, so a value of 21.17 is compatible with it, and it is too noisy to measure errors below 1%.
 
 We computed bounds in another way ([pricing_reference.py](pricing_reference.py)). The equation is the one of a control problem, where the interest rate is chosen at each time to maximise the price:
 
@@ -134,6 +134,16 @@ Both would be equal with the martingale of the exact solution. When money is alw
 | 80 | 21.1688 ± 0.0011 | 21.1710 ± 0.0014 |
 
 (± is a 95% confidence interval.) The bounds are for the equation discretised with N steps. The difference is halved when N is doubled, which gives **u(0, ξ) ≈ 21.17**. The lower bounds also hold for the PDE. For the upper bounds, the limit when N increases is an extrapolation, but 21.299 is about 30 times further than the last change.
+
+**Checks.** The same code can be compared to a finite difference solution of the PDE in small dimension. We start from x = 130, where the difference between the two rates matters:
+
+| Dimension | Money always borrowed | Bounds (limit in N) | Finite differences |
+| --- | --- | --- | --- |
+| 1 | 11.045 | 11.149 | 11.150 |
+| 2 | 15.335 | 15.574 | 15.574 |
+| 3 | 16.847 | 17.259 | 17.259 |
+
+In dimension 100, a simulation which does not use this code (the stocks follow the chosen rate, and the strategy is learned by a small network) gives at least 21.160 ± 0.002 for N = 20, close to the bounds. No strategy we tried is close to 21.299. The method of the original paper also gives less than 21.299: 21.217 on average, with a standard deviation of 0.043 (Table 3).
 
 This changes the ranking. The average estimates of u(0, ξ) are:
 
