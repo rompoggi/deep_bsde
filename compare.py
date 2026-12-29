@@ -1,7 +1,7 @@
 """
 Compares the models, from the runs saved in results/ by main.py.
 
-Prints a table, and saves results/comparison.png.
+Prints a table, and saves results/comparison.png and results/summary.png.
 Only the runs with the parameters of the experiment files are used.
 """
 import argparse
@@ -56,6 +56,52 @@ def steps_to_reach(error, threshold=0.01):
     if len(above) == 0:
         return 0
     return above[-1] + 2 if above[-1] + 1 < len(error) else np.nan
+
+
+# rows of results/summary.png: the models, and the options --schedule cosine and --payoff skip
+SUMMARY = {**{model: (model, {}) for model in MODELS},
+           "cosine": ("time_scalar", {"schedule": "cosine"}),
+           "cosine_skip": ("time_scalar", {"schedule": "cosine", "payoff": "skip"})}
+
+
+def plot_summary(folder, dtype):
+    """One dot per run: error over the last 10% of the training, and variance explained by the gradient."""
+    runs = defaultdict(lambda: defaultdict(list))
+    for path in sorted(folder.glob("*.json")):
+        run = {**DEFAULT_OPTIONS, **json.loads(path.read_text())}
+        for label, (model, options) in SUMMARY.items():
+            if run["model"] == model and "explained" in run:
+                expected = {**expected_config(run["experiment"], model), **options, "dtype": dtype}
+                if all(run.get(key) == value for key, value in expected.items()):
+                    error = np.abs(np.array(run["u"][-(len(run["u"]) // 10):]) / run["u_ref"] - 1).mean()
+                    runs[run["experiment"]][label].append((error, run["explained"], abs(run["zero_u"] / run["u_ref"] - 1)))
+    if not runs:
+        return
+
+    fig, axes = plt.subplots(2, len(runs), figsize=(2.6 * len(runs) + 1.4, 6), squeeze=False, sharey=True)
+    for column, (experiment, labels) in enumerate(runs.items()):
+        zero_error = next(iter(labels.values()))[0][2]
+        for ax, index, zero in [(axes[0, column], 0, zero_error), (axes[1, column], 1, 0)]:
+            for y, label in enumerate(reversed(SUMMARY)):
+                values = np.array([run[index] for run in labels[label]])
+                if len(values) == 0:
+                    continue
+                if index == 1 and values.mean() < -0.25:
+                    ax.text(-0.24, y, f"← mean {values.mean():.0%}", va="center", fontsize=9)
+                    continue
+                ax.scatter(values, np.full(len(values), y), color=COLORS["separate"], alpha=0.45, linewidth=0)
+                ax.plot([values.mean()] * 2, [y - 0.28, y + 0.28], color="black", linewidth=2)
+            ax.axvline(zero, color="gray", linestyle="--", linewidth=1.5)
+            ax.grid(axis="x", alpha=0.2)
+            ax.spines[["top", "right"]].set_visible(False)
+        axes[0, column].set_xscale("log")
+        axes[0, column].set_title(experiment)
+        axes[0, column].set_xlabel(r"Relative error on $u(0,\xi)$")
+        axes[1, column].set_xlim(-0.25, 1.05)
+        axes[1, column].set_xlabel("Variance explained")
+    axes[0, 0].set_yticks(range(len(SUMMARY)), reversed(SUMMARY))
+    fig.tight_layout()
+    fig.savefig(folder / "summary.png", dpi=200)
 
 
 def summary(values, fmt):
@@ -115,3 +161,5 @@ if __name__ == "__main__":
     fig.legend(handles=handles, loc="upper center", ncol=len(MODELS), frameon=False)
     fig.tight_layout(rect=(0, 0, 1, 0.94))
     fig.savefig(args.folder / "comparison.png", dpi=200)
+
+    plot_summary(args.folder, "float32" if args.float32 else "float64")

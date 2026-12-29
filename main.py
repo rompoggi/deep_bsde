@@ -111,6 +111,10 @@ if __name__ == "__main__":
     # error on u(tn, Xn) along the paths, when the exact solution is known
     path_error = solver.path_error(exp.u_exact) if hasattr(exp, "u_exact") else None
 
+    # was the gradient learned? 0 is no better than Z = 0, and 1 is a loss equal to 0
+    test = solver.test()
+    test["explained"] = 1 - test["test_loss"] / test["zero_loss"]
+
     fig, axes = plt.subplots(1, 3, figsize=(18, 4))
     fig.suptitle(f"{args.experiment} | {args.model} | d={exp.d}, T={exp.T}, N={N} | lr={lr_name}, batch size={batch_size}, steps={steps}, seed={args.seed}")
 
@@ -144,13 +148,15 @@ if __name__ == "__main__":
     fig.savefig(output_dir / f"{filename}.png", dpi=200, bbox_inches="tight")
 
     with open(output_dir / f"{filename}.json", "w") as file:  # read by compare.py
-        json.dump({**config, "tag": args.tag, "duration": duration, "path_error": path_error, "u": U, "losses": losses}, file)
+        json.dump({**config, "tag": args.tag, "duration": duration, "path_error": path_error, **test, "u": U, "losses": losses}, file)
 
     print(f"Estimated solution: {U[-1]:.6f}")
     print(f"Reference solution: {exp.u_ref:.6f}")
     print(f"Relative error:     {errors[-1]:.4%}")
     if path_error is not None:
         print(f"Error along paths:  {path_error:.4%}")
+
+    print(f"Variance explained: {test['explained']:.2%}")
 
     run.log({"training_step": steps, f"{args.experiment}/figure": wandb.Image(fig)})
     if path_error is not None:

@@ -111,6 +111,36 @@ class DeepBSDE(torch.nn.Module):
         self.train()
         return (((Y - U)**2).mean() / (U**2).mean()).sqrt().item()
 
+    @torch.no_grad()
+    def zero_gradient(self, dW, X):
+        """
+        Best result possible with Z = 0: returns the constant u which minimises the loss, and this loss.
+        A model which does not get a lower loss did not learn the gradient.
+        """
+        Z = torch.zeros_like(X[:, 0])
+        G = self.g(X[:, -1])
+
+        def loss(u):
+            y = u.expand(len(X))
+            for n in range(self.N):
+                y = y - self.f(n * self.dt, X[:, n], y, Z) * self.dt
+            return torch.nn.functional.mse_loss(y, G)
+
+        # grid search, around the best point of the previous grid
+        center, width = G.mean(), 3 * G.std() + G.mean().abs() / 2
+        for _ in range(6):
+            grid = center + width * torch.linspace(-1, 1, 21, device=X.device, dtype=X.dtype)
+            losses = torch.stack([loss(u) for u in grid])
+            center, width = grid[losses.argmin()], width / 10
+        return center.item(), losses.min().item()
+
+    @torch.no_grad()
+    def test(self, n_paths=8192):
+        """Loss on new paths, and best loss with a zero gradient on the same paths."""
+        dW, X = self.sample_paths(n_paths, torch.Generator(self.device).manual_seed(2))
+        zero_u, zero_loss = self.zero_gradient(dW, X)
+        return {"test_loss": self.validation_loss(dW, X), "zero_u": zero_u, "zero_loss": zero_loss}
+
     def fit(self, lr=1e-3, batch_size=64, steps=1_000, log_every: int=100, valid_size: int=256, schedule="constant", log=None):
         """
         Returns the values of u(0, xi) after each step, and the validation losses as a list of (step, loss).
