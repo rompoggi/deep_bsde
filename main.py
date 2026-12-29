@@ -37,6 +37,8 @@ if __name__ == "__main__":
 
     parser.add_argument("--schedule", choices=["constant", "cosine"], default="constant", help="cosine: from 3 lr to 0.03 lr")
 
+    parser.add_argument("--u-init", choices=["random", "mean"], default="random", help="random: range of the experiment file, mean: mean of g(X_T)")
+
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--wandb", action="store_true", help="log the run to Weights & Biases")
@@ -65,15 +67,17 @@ if __name__ == "__main__":
     torch.manual_seed(args.seed)
 
     solver = DeepBSDE(N, exp.f, exp.g, exp.step, exp.xi.float() if args.float32 else exp.xi, exp.T, exp.d, u_init=exp.u_init, model=partial(MODELS[args.model], **model_args))
+    if args.u_init == "mean":
+        solver.start_from_mean()
     n_params = sum(p.numel() for p in solver.parameters())
 
-    options = "".join(f"_{name}{value}" for name, value in model_args.items()) + ("_cosine" if args.schedule == "cosine" else "") + ("_float32" if args.float32 else "")
+    options = "".join(f"_{name}{value}" for name, value in model_args.items()) + ("_cosine" if args.schedule == "cosine" else "") + ("_umean" if args.u_init == "mean" else "") + ("_float32" if args.float32 else "")
     filename = f"{args.experiment}_{args.model}_d{exp.d}_T{exp.T}_N{N}_steps{steps}_bs{batch_size}_lr{lr_name}{options}_seed{args.seed}"
 
     # everything that defines the run, saved in W&B and in results/
     config = {
         "experiment": args.experiment, "model": args.model, "seed": args.seed,
-        "d": exp.d, "T": exp.T, "N": N, "u_init": exp.u_init, "u_ref": exp.u_ref,
+        "d": exp.d, "T": exp.T, "N": N, "u_init": "mean" if args.u_init == "mean" else exp.u_init, "u_ref": exp.u_ref,
         "steps": steps, "batch_size": batch_size, "lr": lr,
         "lr_scale": solver.model.lr_scale, "hidden": solver.model.h, "payoff": solver.model.payoff, "scale_output": solver.model.scale_output, "schedule": args.schedule,
         "dtype": "float32" if args.float32 else "float64",
@@ -84,7 +88,7 @@ if __name__ == "__main__":
         project="deep-bsde",
         group=args.experiment,  # to compare the models on an experiment
         name=f"{args.experiment}_{args.model}_N{N}_lr{lr_name}_scale{solver.model.lr_scale}_h{solver.model.h}_steps{steps}"
-             + ("_cosine" if args.schedule == "cosine" else "") + (f"_payoff-{args.payoff}" if args.payoff else "") + ("_scaled" if args.scale_output else "") + f"_seed{args.seed}",
+             + ("_cosine" if args.schedule == "cosine" else "") + (f"_payoff-{args.payoff}" if args.payoff else "") + ("_scaled" if args.scale_output else "") + ("_umean" if args.u_init == "mean" else "") + f"_seed{args.seed}",
         job_type=args.tag,
         tags=[args.tag, args.experiment, args.model],
         config={**config, "results_file": f"results/{filename}.json"},

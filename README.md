@@ -9,6 +9,7 @@ We reproduce the experiments of the paper, then compare six ways to approximate 
 - Starting from the gradient of the final condition divides the error by 7 on HJB (0.03%) and by 5 on the quadratic gradient example (0.02%).
 - A single network taking the time as an input can replace the N - 1 networks of the paper on reaction-diffusion and Burgers with d = 50, but not on Burgers with d = 20.
 - On four of the seven experiments, no network learns the gradient from scratch: a gradient equal to zero gives about the same error. These equations cannot rank the models.
+- The reference value of the pricing example, 21.299, is about 0.6% too high: lower and upper bounds give 21.17 (`pricing_reference.py`).
 
 ![Relative error and variance explained by the gradient, for each seed](figures/summary.png)
 
@@ -68,6 +69,7 @@ uv run main.py hjb --N 50 --steps 1000 --batch-size 128 --lr 5e-3 --seed 1
 uv run main.py hjb --model time_scalar --lr-scale 0.1 --hidden 512
 uv run main.py hjb --schedule cosine  # learning rate from 3 lr to 0.03 lr
 uv run main.py hjb --model time_scalar --schedule cosine --payoff skip  # starts from the gradient of g, best on HJB
+uv run main.py burgers_d20 --model time_scalar --u-init mean  # starts from the mean of g(X_T)
 uv run main.py hjb --float32  # about twice as fast
 uv run main.py --help
 ```
@@ -107,7 +109,7 @@ Without an internet connection, or without an account yet, add `WANDB_MODE=offli
 uv run pytest
 ```
 
-The tests check that the exact solutions satisfy their PDE, recompute the reference value of HJB, and run the solver on small problems with a known solution.
+The tests check that the exact solutions satisfy their PDE, recompute the reference value of HJB, check the bounds on the pricing example, and run the solver on small problems with a known solution.
 
 ## License
 

@@ -135,11 +135,34 @@ class DeepBSDE(torch.nn.Module):
         return center.item(), losses.min().item()
 
     @torch.no_grad()
+    def start_sensitivity(self, dW, X, h=0.01):
+        """
+        Root mean square of dY_N / du(0, xi), for a fixed gradient.
+        Close to 0, the gradient makes Y_N forget its starting value: the loss does not depend on u(0, xi), which can be anything.
+        """
+        self.eval()
+        u = self.u.item()
+        ends = []
+        for shift in (-h, h):
+            self.u.fill_(u + shift)
+            ends.append(self(dW, X))
+        self.u.fill_(u)
+        self.train()
+        return ((ends[1] - ends[0]) / (2 * h)).square().mean().sqrt().item()
+
+    @torch.no_grad()
+    def start_from_mean(self, n_paths=8192):
+        """Sets u(0, xi) to the mean of g(X_T), instead of a random value. It needs no knowledge of the solution."""
+        _, X = self.sample_paths(n_paths)
+        self.u.fill_(self.g(X[:, -1]).mean())
+
+    @torch.no_grad()
     def test(self, n_paths=8192):
-        """Loss on new paths, and best loss with a zero gradient on the same paths."""
+        """Loss on new paths, best loss with a zero gradient on the same paths, and effect of the starting value."""
         dW, X = self.sample_paths(n_paths, torch.Generator(self.device).manual_seed(2))
         zero_u, zero_loss = self.zero_gradient(dW, X)
-        return {"test_loss": self.validation_loss(dW, X), "zero_u": zero_u, "zero_loss": zero_loss}
+        return {"test_loss": self.validation_loss(dW, X), "zero_u": zero_u, "zero_loss": zero_loss,
+                "start_sensitivity": self.start_sensitivity(dW, X)}
 
     def fit(self, lr=1e-3, batch_size=64, steps=1_000, log_every: int=100, valid_size: int=256, schedule="constant", log=None):
         """

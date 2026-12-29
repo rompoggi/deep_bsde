@@ -108,6 +108,20 @@ def test_zero_gradient():
     assert loss == pytest.approx(G.var(correction=0).item(), rel=1e-4)
 
 
+def test_start_sensitivity():
+    """With f = -r y, moving the starting value by 1 moves Y_N by (1 + r dt)^N, for all the gradients."""
+    solver = make_solver(f=lambda t, x, y, z: -0.1 * y)
+    before = solver.u.item()
+    assert solver.start_sensitivity(*solver.sample_paths(16)) == pytest.approx((1 + 0.1 * T / N) ** N)
+    assert solver.u.item() == before
+
+
+def test_start_from_mean():
+    solver = make_solver()
+    solver.start_from_mean(100_000)
+    assert solver.u.item() == pytest.approx(D * T, rel=0.02)
+
+
 def test_learning_rate():
     assert learning_rate(1e-2, 500) == 1e-2
     schedule = [(100, 1e-2), (200, 1e-3)]

@@ -6,7 +6,7 @@
 2. **Starting from the known gradient at the final time, σᵀ∇g(x), solves this on HJB and the quadratic example.** The error is 7 and 5 times smaller than with the model of the paper (0.03% and 0.02%).
 3. **One network taking t as an input can replace the N - 1 networks of the paper on some equations, not on all of them.** It is better on reaction-diffusion, as good on Burgers with d = 50, but much worse on Burgers with d = 20 (3% to 9% error instead of 0.4%).
 4. **A low loss does not guarantee a good u(0, ξ).** On Burgers with d = 20, the shared networks have a lower loss than `separate`, and an error on u(0, ξ) about 10 times larger.
-5. **The reference value of the pricing example is not precise enough** to compare the models. It is probably about 0.6% too high.
+5. **The reference value of the pricing example, 21.299, is about 0.6% too high.** Lower and upper bounds give 21.17. This changes the ranking of the models.
 
 ## What was compared
 
@@ -60,7 +60,33 @@ Relative error along the paths, between Yₙ and u(tₙ, Xₙ), when the exact s
 
 **Why a zero gradient works so well.** In dimension 100, |X| is almost the same on every path. When g depends on |x|, g(X) hardly varies, so its mean is enough to find u(0, ξ). The remaining signal is small, and hard to find in 100 dimensions.
 
-**Burgers with d = 20.** This is the only experiment where the shared networks fail. Their final loss is lower than the one of `separate` (0.0019 instead of 0.0026), but u(0, ξ) is wrong by several percent. With `time_scalar`, the error stops at about 14% after 10,000 steps, while the learning rate is still at its highest, so the decrease of the learning rate is not the cause. A possible reason is that a wrong gradient makes up for a wrong u(0, ξ). We did not test it. One seed of `recurrent` also diverged during the training (29% error). Without it, its error is 1.7%.
+**Burgers with d = 20.** This is the only experiment where the shared networks fail. Their final loss is lower than the one of `separate` (0.0019 instead of 0.0026), but u(0, ξ) is wrong by several percent. The next section explains why. One seed of `recurrent` also diverged during the training (29% error). Without it, its error is 1.7%.
+
+## Why the shared networks fail on Burgers with d = 20
+
+**The gradient can erase the starting value.** On this equation, one step of the scheme is
+
+Yₙ₊₁ = Yₙ - (Yₙ - (2+d)/(2d)) (ΣᵢZₙ,ᵢ) Δt + Zₙ·ΔWₙ
+
+so a large ΣZ pulls Y towards the constant (2+d)/(2d) = 0.55, whatever u(0, ξ) is. The network can then correct the path in the later steps, and the loss does not depend on u(0, ξ) any more.
+
+This is what we observe after 8000 steps at the first learning rate (1 seed). The last two columns show the loss when only u(0, ξ) is moved, with the trained gradient kept. The exact u(0, ξ) is 0.5, and the exact ΣZ₀ Δt is 0.062.
+
+| Model | Learning rate of the network | u(0, ξ) | ΣZ₀ Δt | Loss | Loss at u(0, ξ) - 0.5 | Loss at u(0, ξ) + 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `separate` | 1 × | 0.573 | 0.066 | 0.0069 | 0.0136 | 0.0142 |
+| `time_scalar` | 0.03 × | 0.592 | 0.077 | 0.0024 | 0.0083 | 0.0080 |
+| `time_scalar` | 1 × | 2.160 | 0.425 | 0.0023 | 0.0023 | 0.0025 |
+
+In the last line, u(0, ξ) is 4 times too large, and the loss does not see it. The faster the network learns, the worse it is: with 12,000 steps and a learning rate of 0.03, 0.1, 0.3 and 1 times the one of u(0, ξ), we get u(0, ξ) = 0.64, 1.53, 2.30 and 2.39, all with 98.6% to 98.8% of the variance explained.
+
+**The time discretisation hides the problem.** With the exact solution, the loss is not 0 but 0.0022 for N = 80, because of the time steps. The shared networks reach 0.0019: they fit the errors of the scheme, and a wrong u(0, ξ) costs almost nothing compared to them.
+
+**Why it starts.** u(0, ξ) is initialised between 2 and 4, as in the authors' code, while g is between 0 and 1. The network learns to erase this wrong value before u(0, ξ) has the time to move.
+
+**A simple correction: start from the mean of g(X_T)** (`--u-init mean`), which needs no knowledge of the solution. After 8000 steps, u(0, ξ) = 0.510 instead of 0.592, with the same loss. This is still **1 seed and a short training**: it has to be confirmed with the full training and 5 seeds.
+
+`main.py` now saves `start_sensitivity`, the effect of u(0, ξ) on Y_N for a fixed gradient. It is 0.20 for the exact solution, 0.15 for `time_scalar` at 0.03 × and 0.02 at 1 ×. A value close to 0 means that u(0, ξ) should not be trusted.
 
 ## What worked
 
@@ -93,15 +119,21 @@ One network is indeed much cheaper for a large N. Without `skip`, more time step
 
 The exact solution is not known. The paper uses u = 21.299, the mean of a multilevel Picard method whose standard deviation is 0.467 ([Table 6](https://arxiv.org/abs/1708.03223)). This is too noisy to measure errors below 1%.
 
-We estimated the value in another way. When money is always borrowed, the equation is linear, and its solution (21.093) and gradient are integrals in dimension 1. Lending when it is better only adds a small correction:
+We computed bounds in another way ([pricing_reference.py](pricing_reference.py)). The equation is the one of a control problem, where the interest rate is chosen at each time to maximise the price:
 
-| Estimate of u(0, ξ) | Value | 95% interval |
+- **Lower bound:** the price obtained with a given strategy.
+- **Upper bound:** the best rates are chosen on each path knowing the future, after subtracting a martingale. This is the [dual method for BSDEs](https://arxiv.org/abs/1310.3694).
+
+Both would be equal with the martingale of the exact solution. When money is always borrowed, the equation is linear, and its solution (21.093) is an integral in dimension 1. We use it, with a small correction fitted on separate paths, to build the martingale.
+
+| Time steps N | Lower bound | Upper bound |
 | --- | --- | --- |
-| Lower bound, from a strategy | 21.161 | ± 0.004 |
-| Linear solution and first correction | 21.163 | ± 0.004 |
-| Upper bound, from a dual method, N = 20 | 21.205 | ± 0.007 |
+| 10 | 21.1533 ± 0.0008 | 21.1535 ± 0.0008 |
+| 20 | 21.1622 ± 0.0010 | 21.1628 ± 0.0012 |
+| 40 | 21.1666 ± 0.0008 | 21.1677 ± 0.0009 |
+| 80 | 21.1688 ± 0.0011 | 21.1710 ± 0.0014 |
 
-So 21.299 is probably about 0.6% too high. **This is still provisional**: the upper bound holds for the equation discretised with N = 20, and it gets looser for a larger N.
+(± is a 95% confidence interval.) The bounds are for the equation discretised with N steps. The difference is halved when N is doubled, which gives **u(0, ξ) ≈ 21.17**. The lower bounds also hold for the PDE. For the upper bounds, the limit when N increases is an extrapolation, but 21.299 is about 30 times further than the last change.
 
 This changes the ranking. The average estimates of u(0, ξ) are:
 
@@ -109,7 +141,7 @@ This changes the ranking. The average estimates of u(0, ξ) are:
 | --- | --- | --- | --- | --- | --- | --- |
 | u(0, ξ) | 21.255 | 21.099 | 21.114 | 21.100 | 21.093 | 21.111 |
 | Distance to 21.299 | 0.21% | 0.94% | 0.87% | 0.94% | 0.97% | 0.88% |
-| Distance to 21.163 | 0.43% | 0.30% | 0.23% | 0.30% | 0.33% | 0.24% |
+| Distance to 21.17 | 0.40% | 0.34% | 0.27% | 0.33% | 0.36% | 0.28% |
 
 - With a zero gradient, the best constant is exp(-Rˡ T) E[g(X)] = 21.305. It is close to 21.299 by coincidence: `separate` looks accurate because it learns almost no gradient.
 - The shared networks stay close to the linear solution, where money is always borrowed.
@@ -127,9 +159,9 @@ This changes the ranking. The average estimates of u(0, ξ) are:
 
 1. **Use `time_scalar` with `--schedule cosine --payoff skip`** on HJB, the quadratic example and reaction-diffusion, and **`separate` on Burgers**.
 2. **Always compare with a zero gradient**, and look at the variance explained, not only at the error on u(0, ξ).
-3. **Burgers with d = 20**: find why u(0, ξ) gets stuck with the shared networks, first with other learning rates (`--lr-scale`).
+3. **Burgers with d = 20**: confirm `--u-init mean` with 5 seeds and the full training, and look at `start_sensitivity`.
 4. **Allen-Cahn**: use a smaller learning rate for the network. Its noise is larger than the gradient to learn.
-5. **Pricing**: confirm the new reference value with a tighter upper bound.
+5. **Pricing**: compare the models to 21.17 instead of 21.299.
 
 ## Reproducing
 
@@ -138,6 +170,7 @@ uv run main.py hjb --model time_scalar --schedule cosine --payoff skip --float32
 uv run main.py hjb --model time_scalar --schedule cosine --payoff skip --N 50 --float32
 uv run run_all.py --jobs 4  # all the runs with 5 seeds
 uv run compare.py           # tables and figures
+uv run pricing_reference.py # bounds on the pricing example
 ```
 
 Training curves of the four models, from earlier runs with 1 to 3 seeds and without Burgers d = 20:
